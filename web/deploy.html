@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>NAI Queue · 首次部署</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#163c36;background:#f6f7f3;font:16px/1.65 system-ui,sans-serif}main{max-width:700px;padding:32px 16px;margin:auto}section{padding:clamp(18px,4vw,30px);border:1px solid #dce6dc;border-radius:20px;background:white;margin-top:18px}h1,h2{margin:0}h1{font-size:30px}h2{font-size:20px}p{margin:10px 0;color:#405d57}label{display:block;font-weight:600;margin:14px 0 6px}input,button,.next{font:inherit;color:inherit;padding:10px 14px;border:1px solid #bdcfc8;border-radius:10px;background:#fff;min-width:0}input{width:100%}button,.next{cursor:pointer;font-weight:600;margin-top:10px}button:disabled{opacity:.45;cursor:auto}.next{display:inline-block;background:#007966;color:white;text-decoration:none;border:0}.next[hidden]{display:none}a{color:#006b59}strong{color:#007966}:focus-visible{outline:3px solid #e6ac34;outline-offset:3px}small{display:block;color:#5c4a1b;background:#f8edce;border-radius:10px;padding:10px 14px;margin-top:12px}output{display:block;overflow-wrap:anywhere;color:#824224}code{overflow-wrap:anywhere}
+</style></head>
+<body><main><strong>NAI Queue</strong><h1>部署第一个车队</h1>
+<p>仅限首次部署。已有车队请在原 Worker 上更新，保留成员和用量记录。</p>
+<section><h2>1 · 保存管理员密钥</h2>
+<p>在本机生成随机密钥，保存在密码管理器中。关闭页面后密钥会清空。</p>
+<label for="key">管理员密钥 · ADMIN_TOKEN</label>
+<input type="password" id="key" autocomplete="off" readonly>
+<button id="generate">生成随机密钥</button> <button id="copy" disabled>复制</button> <button id="show" disabled>显示</button>
+<output id="copied" role="status"></output>
+<small>密钥用于登录管理页。请勿发送给成员，复制后注意剪贴板安全。</small></section>
+<section><h2>2 · 打开 Cloudflare 部署向导</h2>
+<p>填写发布者提供的公开 GitHub 或 GitLab 仓库首页地址。在 Cloudflare 登录、关联 Git 账号，将上一步的密钥粘贴到 ADMIN_TOKEN，确认目标账号和项目名后再部署。</p>
+<label for="repository">公开仓库地址</label><input type="url" id="repository" placeholder="https://github.com/组织名/仓库名" autocomplete="off" spellcheck="false">
+<output id="error" role="status"></output><a class="next" id="open" rel="noopener noreferrer" target="_blank" hidden>前往 Cloudflare ↗</a>
+<p>只有本地源码时，请按 <code>docs/Deploy.md</code> 的命令行步骤操作。</p></section>
+<section><h2>3 · 检查服务并邀请成员</h2>
+<p>打开部署后的网址，确认显示「邀请制已配置」。进入管理员控制台，先给自己发一条邀请，在选好共用 NAI 档案的客户端中加入。</p>
+<p>确认编号后，为每人生成不同的邀请链接。首次建议选择「仅统计」。</p></section></main>
+<script>
+'use strict';
+function deployLink(address) {
+    const url = new URL(address);
+    const github = url.hostname === 'github.com';
+    const parts = url.pathname.replace(/\/$/, '').slice(1).split('/');
+    if (url.protocol !== 'https:' || (!github && url.hostname !== 'gitlab.com') || url.port || url.username || url.password
+        || url.search || url.hash || parts.length < 2 || (github && parts.length !== 2)
+        || parts.some(part => !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part)) || /\.git$/i.test(parts.at(-1))
+        || parts.join('/').toLowerCase() === 'owner/repo') throw Error('请提供公开 GitHub 或 GitLab 仓库首页地址。');
+    return 'https://deploy.workers.cloudflare.com/?url=' + url.origin + '/' + parts.join('/');
+}
+const el = id => document.getElementById(id);
+const key = el('key');
+el('generate').onclick = () => {
+    if (key.value && !confirm('重新生成会覆盖当前页面的密钥。继续吗？')) return;
+    key.value = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
+    key.type = 'password'; el('show').textContent = '显示';
+    el('copy').disabled = el('show').disabled = false;
+    el('copied').textContent = '请先保存密钥。';
+};
+el('copy').onclick = async () => {
+    try { await navigator.clipboard.writeText(key.value); el('copied').textContent = '已复制。'; }
+    catch { key.select(); el('copied').textContent = '浏览器无法复制，请手动复制。'; }
+};
+el('show').onclick = () => {
+    key.type = key.type === 'password' ? 'text' : 'password';
+    el('show').textContent = key.type === 'password' ? '显示' : '隐藏';
+};
+el('repository').oninput = () => {
+    const link = el('open');
+    link.hidden = true; link.removeAttribute('href'); el('error').textContent = '';
+    if (!el('repository').value.trim()) return;
+    try { link.href = deployLink(el('repository').value.trim()); link.hidden = false; }
+    catch { el('error').textContent = '请核对公开仓库首页地址，移除分支、参数或 .git 后缀。'; }
+};
+const repository = '';
+if (repository) {
+    el('repository').value = repository;
+    el('repository').oninput();
+}
+window.addEventListener('pagehide', () => {
+    key.value = ''; el('copy').disabled = el('show').disabled = true;
+    el('copied').textContent = '';
+});
+</script></body></html>

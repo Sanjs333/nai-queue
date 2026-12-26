@@ -1,0 +1,28 @@
+{
+  "name": "nai-queue-worker",
+  "version": "2.1.0",
+  "private": true,
+  "description": "NAI Queue · 按成员轮流生图、邀请管理和 V5 用量保护",
+  "scripts": {
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "wrangler deploy",
+    "prepare-release": "node scripts/prepare-release.mjs",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250101.0",
+    "miniflare": "3.20250718.3",
+    "typescript": "^5.7.0",
+    "wrangler": "^3.100.0"
+  },
+  "type": "module",
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_TOKEN": {
+        "description": "用密码管理器生成并保存至少 24 位的随机管理员密钥。请勿填写 NAI 密钥。"
+      }
+    }
+  }
+}

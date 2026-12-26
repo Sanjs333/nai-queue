@@ -1,0 +1,14 @@
+name = "nai-queue"
+main = "src/index.ts"
+tsconfig = "tsconfig.json"
+compatibility_date = "2025-01-01"
+
+# Durable Object 绑定:Worker 通过 env.QUEUE 拿到 DO
+[[durable_objects.bindings]]
+name = "QUEUE"
+class_name = "QueueDO"
+
+# 迁移:免费计划的 DO 必须用 SQLite backend,所以用 new_sqlite_classes
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QueueDO"]
