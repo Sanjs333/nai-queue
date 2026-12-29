@@ -1,6 +1,6 @@
-import { publicPage, VERSION } from './public';
+import { ADMIN_TOKEN_MIN_LENGTH, publicPage, VERSION } from './public';
 import { adminPage } from './admin';
-import { digest, identify, manage, membership, newTeam, TeamError, type Team } from './team';
+import { digest, identify, manage, membership, newTeam, parseAvatarDataUrl, TeamError, type Team } from './team';
 import { check, createLedger, record, sample, type Ledger } from './ledger';
 
 /** Per-key renewable leases. Protocol 3 rotates members, protocol 2 keeps anonymous FIFO tasks. */
@@ -8,6 +8,7 @@ const LOCK_TIMEOUT_MS = 60_000;
 const WAITER_TIMEOUT_MS = 120_000;
 const MAX_QUEUE_SIZE = 100;
 const MAX_BODY_BYTES = 4096;
+const MAX_AVATAR_BODY_BYTES = 28 * 1024;
 const MAX_RESPONSE_BYTES = 96 * 1024;
 const ACTIONS = new Set(['join', 'my-turn', 'renew', 'complete', 'leave']);
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -15,7 +16,7 @@ const MEMBER_ID = /^[a-f0-9]{64}$/;
 const CONTROL_TEXT = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 type Protocol = 2 | 3;
 interface Env { QUEUE: DurableObjectNamespace; ADMIN_TOKEN?: string }
-interface Member { member_id: string; nickname: string; motto: string; number?: string }
+interface Member { member_id: string; nickname: string; motto: string; number?: string; avatar_ver?: number }
 interface Input extends Partial<Member> {
     cost?: number; balance?: number; rate?: number;
     protocol: Protocol; action: string; key_hash: string; task_id: string; lock_token?: string; success?: boolean;
@@ -47,10 +48,10 @@ class QueueError extends Error {
 function validText(value: unknown, limit: number): value is string {
     return typeof value === 'string' && value.length <= limit && !CONTROL_TEXT.test(value);
 }
-async function readBody(request: Request) {
+async function readBody(request: Request, maxBytes = MAX_BODY_BYTES) {
     if (request.method !== 'POST') throw new QueueError('METHOD_NOT_ALLOWED', 405);
     if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) throw new QueueError('BAD_CONTENT_TYPE', 415);
-    if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) throw new QueueError('BODY_TOO_LARGE', 413);
+    if (Number(request.headers.get('Content-Length')) > maxBytes) throw new QueueError('BODY_TOO_LARGE', 413);
     // Bound even chunked request bodies. Never forward an already-consumed Request.
     const reader = request.body?.getReader();
     if (!reader) throw new QueueError('BAD_JSON', 400);
@@ -61,7 +62,7 @@ async function readBody(request: Request) {
             const { done, value } = await reader.read();
             if (done) break;
             bytes += value.byteLength;
-            if (bytes > MAX_BODY_BYTES) { void reader.cancel().catch(() => {}); throw new QueueError('BODY_TOO_LARGE', 413); }
+            if (bytes > maxBytes) { void reader.cancel().catch(() => {}); throw new QueueError('BODY_TOO_LARGE', 413); }
             text += decoder.decode(value, { stream: true });
         }
         text += decoder.decode();
@@ -69,6 +70,7 @@ async function readBody(request: Request) {
     let raw;
     try { raw = JSON.parse(text); } catch { throw new QueueError('BAD_JSON', 400); }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new QueueError('BAD_REQUEST', 400);
+    if (bytes > MAX_BODY_BYTES && raw.action !== 'avatar') throw new QueueError('BODY_TOO_LARGE', 413);
     return raw;
 }
 function parse(raw: Awaited<ReturnType<typeof readBody>>, managed: boolean): Input {
@@ -115,7 +117,7 @@ export default {
         try {
             const path = new URL(request.url).pathname;
             const managed = env.ADMIN_TOKEN !== undefined;
-            const invalid = managed && (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.trim().length < 24);
+            const invalid = managed && Array.from(env.ADMIN_TOKEN!.trim()).length < ADMIN_TOKEN_MIN_LENGTH;
             if (request.method === 'GET') {
                 const mode = invalid || !env.QUEUE ? 'invalid' : managed ? 'managed' : 'legacy';
                 if (path === '/health') return json({ ok: mode !== 'invalid', version: VERSION, mode,
@@ -123,18 +125,29 @@ export default {
                 if (path === '/' || path === '/help' || (path === '/admin' && mode !== 'managed')) {
                     return publicPage(mode, path !== '/');
                 }
+                const avatarMatch = mode === 'managed' ? /^\/avatar\/(\d{3,12})$/.exec(path) : null;
+                if (avatarMatch) {
+                    const stub = env.QUEUE.get(env.QUEUE.idFromName('managed-team-v1'));
+                    const v = new URL(request.url).searchParams.get('v');
+                    return await stub.fetch(new Request('https://queue.internal/avatar/' + avatarMatch[1] + (v ? '?v=' + encodeURIComponent(v) : ''), { method: 'GET' }));
+                }
             }
             if (invalid) throw new QueueError('ADMIN_CONFIGURATION', 503);
             const admin = managed && path === '/admin';
             if (admin && request.method === 'GET') return adminPage();
-            const raw = await readBody(request);
+            const raw = await readBody(request, managed && !admin ? MAX_AVATAR_BODY_BYTES : MAX_BODY_BYTES);
             const member = managed && ['profile', 'status', 'redeem', 'unbind'].includes(raw.action);
+            const avatarUpload = managed && !admin && raw.action === 'avatar';
             let input, route = managed ? 'managed' : '';
             if (admin) {
                 if (typeof raw.secret !== 'string' || await digest(raw.secret) !== await digest(env.ADMIN_TOKEN!)) throw new TeamError('DENIED');
                 const { action, id, note, active, mode, daily, reserve } = raw;
                 input = { action, id, note, active, mode, daily, reserve };
                 route = 'admin';
+            } else if (avatarUpload) {
+                const { action, member_id, key_hash, avatar } = raw;
+                input = { action, member_id, key_hash, avatar };
+                route = 'avatar';
             } else if (member) {
                 const { action, member_id, key_hash, nickname, motto, invite } = raw;
                 input = { action, member_id, key_hash, nickname, motto, invite };
@@ -184,7 +197,7 @@ function orderTurns(state: State) {
     state.queue.sort((a, b) => roundOf(a) - roundOf(b) || rank.get(participant(a))! - rank.get(participant(b))!);
 }
 function enqueue(state: State, input: Input, now: number) {
-    const member = input.member_id ? { member_id: input.member_id, nickname: input.nickname ?? '', motto: input.motto ?? '', number: input.number } : undefined;
+    const member = input.member_id ? { member_id: input.member_id, nickname: input.nickname ?? '', motto: input.motto ?? '', number: input.number, ...(input.avatar_ver ? { avatar_ver: input.avatar_ver } : {}) } : undefined;
     let round = state.served ? 1 : 0;
     if (member) {
         for (const slot of state.queue) {
@@ -228,7 +241,8 @@ function pruneExpired(next: State, now: number) {
 }
 function roster(state: State, viewer: string) {
     const person = (member?: Member) => ({ nickname: member?.nickname ?? '', motto: member?.motto ?? '', self: member?.member_id === viewer,
-        ...(member?.number && { number: member.number }) });
+        ...(member?.number && { number: member.number }),
+        ...(member?.avatar_ver && { avatar_ver: member.avatar_ver }) });
     const seen = new Set<string>();
     const waiting = [];
     for (const slot of state.queue.slice(state.lock_token ? 1 : 0)) {
@@ -261,8 +275,20 @@ export class QueueDO {
     async fetch(request: Request): Promise<Response> {
         let protocol: Protocol = 2;
         try {
-            const path = new URL(request.url).pathname;
-            const raw = await readBody(request);
+            const url = new URL(request.url);
+            const path = url.pathname;
+            if (request.method === 'GET' && path.startsWith('/avatar/')) {
+                const id = path.slice('/avatar/'.length);
+                const stored = await this.storage.get<{ type: string; bytes: Uint8Array }>('avatar:' + id);
+                if (!stored) return new Response(null, { status: 404, headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } });
+                return new Response(stored.bytes, { status: 200, headers: {
+                    'Content-Type': stored.type,
+                    'Access-Control-Allow-Origin': '*',
+                    'X-Content-Type-Options': 'nosniff',
+                    'Cache-Control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-store',
+                } });
+            }
+            const raw = await readBody(request, path === '/avatar' ? MAX_AVATAR_BODY_BYTES : MAX_BODY_BYTES);
             protocol = raw.protocol === 3 ? 3 : 2;
             await this.ready;
             // Reads/writes cross await boundaries; explicitly serialize them, including storage commits.
@@ -276,6 +302,38 @@ export class QueueDO {
         this.team ??= await this.storage.get<Team>('team') ?? newTeam();
         this.book ??= await this.storage.get<Ledger>('ledger') ?? createLedger();
         const book = structuredClone(this.book);
+        if (path === '/avatar') {
+            const { member_id, key_hash, avatar } = raw;
+            if (typeof member_id !== 'string' || !/^[a-f0-9]{64}$/.test(member_id)
+                || typeof key_hash !== 'string' || !/^[a-f0-9]{64}$/.test(key_hash)) throw new TeamError('INVALID');
+            const team = structuredClone(this.team);
+            const device = await digest(member_id);
+            const person = identify(team, device, key_hash);
+            if (!person.active) throw new TeamError('DENIED');
+            const parsed = parseAvatarDataUrl(avatar);
+            const key = 'avatar:' + person.id;
+            const next = structuredClone(this.state);
+            if (parsed === null) {
+                delete person.avatar_ver;
+                await this.storage.delete(key);
+            } else {
+                person.avatar_ver = (person.avatar_ver ?? 0) + 1;
+                await this.storage.put(key, parsed);
+            }
+            for (const slot of next.queue) {
+                if (slot.member?.number === person.id) {
+                    if (person.avatar_ver) slot.member.avatar_ver = person.avatar_ver;
+                    else delete slot.member.avatar_ver;
+                }
+            }
+            if (next.previous?.number === person.id) {
+                if (person.avatar_ver) next.previous.avatar_ver = person.avatar_ver;
+                else delete next.previous.avatar_ver;
+            }
+            await this.storage.put({ team, 'queue-v2': next });
+            this.team = team; this.state = next;
+            return json({ number: person.id, avatar_ver: person.avatar_ver ?? 0 });
+        }
         if (path === '/managed') {
             const input = parse(raw, true);
             const device = await digest(input.member_id!);
@@ -286,6 +344,7 @@ export class QueueDO {
             input.number = person.id;
             input.nickname = person.nickname;
             input.motto = person.motto;
+            if (person.avatar_ver) input.avatar_ver = person.avatar_ver;
             return this.process(input, book, person.id, device);
         }
         const team = structuredClone(this.team);
@@ -298,6 +357,11 @@ export class QueueDO {
         const next = structuredClone(this.state);
         pruneExpired(next, now);
         if (write) {
+            if (path === '/admin' && (raw.action === 'clear_avatar' || raw.action === 'remove') && typeof raw.id === 'string') {
+                await this.storage.delete('avatar:' + raw.id);
+                for (const slot of next.queue) if (slot.member?.number === raw.id) delete slot.member.avatar_ver;
+                if (next.previous?.number === raw.id) delete next.previous.avatar_ver;
+            }
             for (const slot of next.queue.slice(next.lock_token ? 1 : 0)) {
                 if (!team.members.some(p => p.active && p.devices.includes(slot.device!))) removeSlot(next, next.queue.indexOf(slot));
             }
@@ -365,7 +429,7 @@ export class QueueDO {
                     this.state = next; this.book = book;
                     const limited = json({ error: decision.reason, retryMs: decision.retryMs }, 429);
                     limited.headers.set('Access-Control-Expose-Headers', 'Retry-After, X-Team-Reason');
-                    limited.headers.set('Retry-After', String(Math.ceil(decision.retryMs / 1000)));
+                    if (decision.retryMs > 0) limited.headers.set('Retry-After', String(Math.ceil(decision.retryMs / 1000)));
                     limited.headers.set('X-Team-Reason', decision.reason);
                     return limited;
                 }

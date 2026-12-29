@@ -56,9 +56,16 @@ async function call(url, action, payload, { signal, timeoutMs, fetchImpl }) {
             if (response.status === 429) {
                 const reason = response.headers.get('X-Team-Reason');
                 const seconds = Number(response.headers.get('Retry-After'));
-                const delay = Number.isInteger(seconds) && seconds > 0 && seconds <= 3600 ? seconds : 0;
-                const message = reason === 'reserve' ? t`车队正在为其他成员保留 V5 余量，请稍后再试。`
-                    : delay ? t`V5 用量保护中，请在 ${delay} 秒后再试。` : t`排队请求过于频繁，请稍后再试。`;
+                const delay = Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
+                const wait = delay >= 3600 ? t`${Math.ceil(delay / 360) / 10} 小时` : t`${Math.ceil(delay / 60)} 分钟`;
+                let message = t`排队请求过于频繁，请稍后再试。`;
+                if (reason === 'reserve') message = t`扣除车队预留后，V5 余量不足，请稍后重试。`;
+                if (reason === 'cooldown') message = delay
+                    ? t`个人 V5 额度已冻结，预计 ${wait} 后解冻。` : t`个人 V5 额度已冻结，请等待额度恢复。`;
+                if (reason === 'quota') message = delay
+                    ? t`这张图预计超出个人 V5 可用额度，约 ${wait} 后可重试。` : t`这张图预计超出个人 V5 可用额度，请降低分辨率或步数。`;
+                if (reason === 'pace') message = delay
+                    ? t`V5 生成间隔未到，请在 ${delay} 秒后重试。` : t`V5 生成间隔未到，请稍后重试。`;
                 throw Object.assign(queueError(message, 'QUEUE_PROTECTION'), { retryAfter: delay, pace: reason === 'pace' && delay <= 180 ? delay : 0 });
             }
             const messages = { 409: ['排队锁已失效，已停止本次生成，请检查结果后手动重试。', 'QUEUE_LEASE_LOST'],

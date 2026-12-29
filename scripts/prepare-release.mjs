@@ -19,7 +19,7 @@ export function withButton(readme, address) {
     const left = readme.indexOf(start), right = readme.indexOf(end);
     if (left < 0 || right <= left || readme.lastIndexOf(start) !== left || readme.lastIndexOf(end) !== right) throw Error('部署标记不完整。');
     return readme.slice(0, left + start.length) + '\n[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)]('
-        + deployLink(address) + ')\n\n[首次部署指南](docs/Deploy.md) · [部署助手](web/deploy.html)\n' + readme.slice(right);
+        + deployLink(address) + ')\n' + readme.slice(right);
 }
 /** @param {string} html @param {string} address @returns {string} Offline helper with preset repository. */
 export function withRepository(html, address) {
@@ -31,6 +31,17 @@ export function withRepository(html, address) {
     lines[i] = marker + JSON.stringify(source) + ';';
     return lines.join('\n');
 }
+/** @param {string} workflow @param {string} address @returns {string} Workflow with upstream GitHub repo set. */
+export function withUpstream(workflow, address) {
+    const source = new URL(new URL(deployLink(address)).searchParams.get('url'));
+    const repo = source.hostname === 'github.com' ? source.pathname.slice(1) : '';
+    const marker = '  UPSTREAM_REPO: ';
+    const lines = workflow.split('\n');
+    const i = lines.findIndex(line => line.startsWith(marker));
+    if (i < 0) throw Error('缺少上游同步工作流配置。');
+    lines[i] = marker + JSON.stringify(repo);
+    return lines.join('\n');
+}
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
     const file = new URL('../README.md', import.meta.url);
     const before = await readFile(file, 'utf8');
@@ -38,7 +49,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const helper = new URL('../web/deploy.html', import.meta.url);
     const previous = await readFile(helper, 'utf8');
     const updated = withRepository(previous, process.argv[2]);
+    const syncFile = new URL('../.github/workflows/sync-upstream.yml', import.meta.url);
+    const prevSync = await readFile(syncFile, 'utf8');
+    const nextSync = withUpstream(prevSync, process.argv[2]);
     if (updated !== previous) await writeFile(helper, updated);
     if (after !== before) await writeFile(file, after);
-    console.log('部署链接已就绪，请检查 README.md 和 web/deploy.html。');
+    if (nextSync !== prevSync) await writeFile(syncFile, nextSync);
+    console.log('部署链接与上游同步配置已就绪，请检查 README.md、web/deploy.html 和 .github/workflows/sync-upstream.yml。');
 }

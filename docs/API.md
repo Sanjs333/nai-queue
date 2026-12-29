@@ -1,80 +1,107 @@
-# HTTP API · 协议 3
+# HTTP API 参考（协议 3）
 
-本服务提供排队许可。图片生成仍由客户端调用上游。优先使用 [JavaScript SDK](SDK.md)。直接实现 HTTP 的客户端应按下文处理授权、续租和取消。
+[返回首页](../README.md) · [JS SDK 接入](SDK.md) · [身份计算](#身份凭证计算) · [成员接口](#成员接口) · [任务接口](#任务接口) · [管理员接口](#管理员接口) · [错误码](#错误码与重试规范)
 
-## 路径与传输
+本文档定义 NAI Queue 协议 3 的完整 HTTP 规范，适用于非 JavaScript 插件或自定义客户端。JavaScript / TypeScript 插件建议直接使用 [JavaScript SDK](SDK.md)；Python 客户端可参考 [examples/status.py](../examples/status.py)。
 
-| 方法与路径 | 说明 |
+## 接入流程
+
+1. **检查服务**：请求 `GET /health`，确认 `mode === "managed"` 且 `protocols` 包含 `3`。
+2. **绑定身份**：首次使用生成并持久化设备 UUID v4，按规则计算 `key_hash` 与 `member_id`，调用 `redeem` 兑换邀请；后续启动直接调用 `status` 恢复状态。
+3. **排队取锁**：每张图生成全新 `task_id`，调用 `join` 入队；等待期间按 `poll_after_ms` 轮询 `my-turn`。
+4. **续租与上报**：获准后仅发起一次 NovelAI 生图请求；生成期间每 15 秒调用 `renew` 续租；拿到明确结果后调用 `complete` 上报并释放锁，取消等待调用 `leave`。
+
+## 端点与传输约定
+
+| 方法与路径 | 用途 |
 | --- | --- |
-| `GET /`、`GET /help` | 公共首页、使用帮助，返回 HTML |
-| `GET /health` | 配置状态，返回 `{ok, version, mode, protocols}`。`managed` 支持 [3]，`legacy` 支持 [2,3]，`invalid` 返回 HTTP 503 和空协议列表 |
-| `GET /admin` | 邀请制管理网页；未正确配置邀请制时显示说明 |
-| `POST /` | 成员和任务动作，按 `action` 分派 |
-| `POST /admin` | 邀请制管理员动作 |
-| `OPTIONS` | CORS 预检，HTTP 204 |
+| `GET /`、`GET /help` | 公共状态页、帮助页（HTML） |
+| `GET /health` | 服务健康与模式检查，返回 `{ ok, version, mode, protocols }`（配置异常返回 HTTP 503） |
+| `GET /admin` | 邀请制管理控制台网页 |
+| `GET /avatar/{number}?v={avatar_ver}` | 公开读取成员头像（返回图片或 HTTP 404） |
+| `POST /` | 成员接口与任务接口（按请求体 `action` 分派） |
+| `POST /admin` | 管理员接口（需携带 `secret`） |
+| `OPTIONS` | CORS 预检（HTTP 204） |
 
-所有 POST 使用 `Content-Type: application/json`，请求为单个 JSON 对象，上限 4096 字节。正常返回 HTTP 200 和 JSON，响应大小上限 96 KiB。生产使用 HTTPS，固定可信来源，拒绝重定向，禁用凭据、缓存和 Referer。请求应设独立超时。错误时先看 HTTP 状态和 `error` 字段，不向用户直接展示原始响应。所有时间戳为 Unix 毫秒，持续时间字段除 `Retry-After` 外均为毫秒。
+- **传输安全**：必须使用 HTTPS，仅请求已核对来源，禁用 Cookie、缓存、重定向与 Referer，每次请求设置独立超时。
+- **请求格式**：`Content-Type: application/json`，正文为单个 JSON 对象，上限 **4096 字节**（`avatar` 上传上限 **28 KiB**）。
+- **响应格式**：成功返回 HTTP 200 JSON（上限 **96 KiB**），客户端应忽略未识别的新增字段。
+- **时间单位**：时间戳均为 Unix 毫秒，时长为毫秒；HTTP 响应头 `Retry-After` 为秒。
 
-## 设备与身份
+## 身份凭证计算
 
-邀请链接形式为 `https://queue.example.org/#invite=<32位小写十六进制>`。在本地解析片段，核对来源后仅向同一服务的根路径提交兑换请求。不要把片段放进请求路径、日志或分析工具。邀请链接和设备凭据具有授权能力，均应保密。
+邀请链接格式为 `https://queue.example.org/#invite=<32位小写十六进制>`。客户端应在本地解析 `#invite=`，**切勿将片段发送至 URL 路径、日志或统计服务**。
 
-1. 设备首次使用时创建随机 UUID v4，兑换前持久保存到该用户的私有配置中。以下 `sha256Hex` 代表 UTF-8 编码的 SHA-256 小写十六进制摘要。
-2. 计算与拟绘兼容的字段。URL 应去掉片段，使用规范化的根地址，含末尾的 `/`。其他语言注意数组顺序、紧凑 JSON 和无空格编码。
+1. 首次使用时生成随机 **UUID v4**（小写）并持久化至用户私有配置。
+2. 取规范化的 HTTPS 根地址（含末尾 `/`，不含默认端口与片段），按以下公式计算 64 位小写十六进制 SHA-256 摘要：
 
 ```js
+async function sha256Hex(value) {
+    const bytes = new TextEncoder().encode(value);
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+}
+
 const address = new URL(invitationLink).origin + '/';
 const key_hash = await sha256Hex(apiKey.trim());
 const member_id = await sha256Hex(JSON.stringify([address, key_hash, deviceUUID]));
 ```
 
-3. 提交时只发送 `key_hash` 和 `member_id`，两者均为 64 位小写十六进制。不要发送真实密钥、设备 UUID、提示词或图片。成员编号 `number` 是展示字段，不能代替 `member_id`。首次成功兑换将车队绑定到一个 `key_hash`。
+> - 非 JS 语言序列化 JSON 数组时必须与 `JSON.stringify` 一致：**无多余空格**（如 Python 使用 `separators=(',', ':')`）。
+> - `key_hash` 与 `member_id` 均属于敏感凭证，请妥善保管；严禁向排队服务发送明文 NAI 密钥、原始设备 UUID、提示词或图片。
+> - 成员编号 `number` 仅用于展示，不可替代 `member_id`。
 
-### 成员动作
+## 成员接口
 
-`POST /`，邀请制可用。每次请求包含 `action`、`key_hash`、`member_id`。不需要任务 ID。
+路径：`POST /`（无需 `protocol` 与 `task_id`）。所有请求均须携带 `action`、`key_hash`、`member_id`。
 
-| action | 其他请求字段 | 结果 |
+| `action` | 附加字段 | 说明 |
 | --- | --- | --- |
-| `redeem` | `invite`、`nickname`、`motto` | 兑换一次性邀请并绑定设备。已有编号的补发链接保留原昵称与用语 |
-| `status` | 无 | 读取个人资料和用量 |
-| `profile` | `nickname`、`motto` | 更新资料及返回最新状态 |
-| `unbind` | 无 | 解绑当前设备，返回 `{"unbound":true}` |
+| `redeem` | `invite`、`nickname`、`motto` | 兑换 32 位邀请码并绑定设备（补发链接保留原昵称与用语） |
+| `status` | 无 | 获取成员资料、车队策略与个人用量 |
+| `profile` | `nickname`、`motto` | 更新昵称与用语并返回最新状态 |
+| `unbind` | 无 | 解绑当前设备，返回 `{ "unbound": true }` |
+| `avatar` | `avatar` | 上传 Base64 Data URL（WebP/JPEG/PNG，解码后 ≤ 16 KiB，建议 64×64）；传 `""` 清除。返回 `{ number, avatar_ver }` |
 
-昵称去除首尾空白后不能为空，最多 24 个 UTF-16 代码单元。个性用语最多 80 个，无内容时发送空字符串。禁用控制字符和双向文本控制符。所有用户文本均按纯文本展示。
-
-前三个动作成功后返回 `number`（字符串，如 `"001"`）、`nickname`、`motto`、`activeCount`（已启用且已绑定设备的成员数）、`usage` 和公共策略字段。兑换响应丢失时先以原身份查询 `status`。确认未成功再尝试原链接。换设备时由管理员在同一编号下补发邀请。
-
-## 排队动作
-
-每张图一个任务。`POST /` 每次都带 `protocol: 3`、`action`、`key_hash`、`member_id` 和 `task_id`。任务 ID 使用全新随机 UUID，允许 1–128 个英文字母、数字、`_` 或 `-`。同一任务所有动作沿用相同身份和 ID，重试同一等待任务不会重复占位。结束后的新任务必须使用新 ID。严格按表传字段，多余字段可能被拒绝。
-
-| action | 其他请求字段 | 行为 |
-| --- | --- | --- |
-| `join` | 邀请制必传 `cost`，可选成对的 `balance`、`rate`。协议 3 可带 `nickname`、`motto` | 入队并尝试取得许可。邀请制使用服务端成员资料 |
-| `my-turn` | 无 | 查询位置，刷新等待时间，轮到自己时申请许可 |
-| `renew` | `lock_token` | 续租并返回新租期 |
-| `complete` | `lock_token`、`success`（布尔，建议始终传） | 确认成功或已知失败，并释放许可。只有 `true` 更新上一位成功者和对应 V5 账本 |
-| `leave` | 持锁时传 `lock_token` | 取消等待或释放未使用的许可，不记用量 |
-
-邀请制入队示意，哈希为格式占位值，实际请求必须使用已绑定的身份。
+**`redeem` 请求示例：**
 
 ```json
 {
-  "protocol": 3,
-  "action": "join",
-  "key_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "member_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "task_id": "a310c52f-45df-4924-bf4c-d2f04863f677",
-  "cost": 0.059,
-  "balance": 72,
-  "rate": 12
+  "action": "redeem",
+  "key_hash": "<64位小写hex>",
+  "member_id": "<64位小写hex>",
+  "invite": "<32位小写hex>",
+  "nickname": "小鱼",
+  "motto": ""
 }
 ```
 
-`cost` 是本次 V5 预计消耗的百分点，非 V5 任务填 0。拟绘参考估算为 `width × height × steps / (832 × 1216 × 23 × 17)`，取三位小数且至少 0.001。`balance` 是当前公共余额，`rate` 是预计每天恢复的百分点，未知时填 0。三者取值范围都是 0–100。只有获得新鲜的账户读数时才上传后两项，否则一起省略。以上为估算，不能用作官方账单。
+- **文本约束**：`nickname` 去空白后非空且 ≤ 24 个 UTF-16 代码单元；`motto` ≤ 80 个（无内容传 `""`）；禁止控制字符与双向文本控制符，展示时须按纯文本渲染。
+- **响应字段**：`redeem`、`status`、`profile` 成功返回 `number`（如 `"001"`）、`nickname`、`motto`、`activeCount`、可选 `avatar_ver`、`usage` 及公共策略字段。若兑换响应丢失，先用原身份调用 `status` 确认是否已成功。
 
-### 解析响应与生命周期
+## 任务接口
+
+路径：`POST /`。每张图片对应一个任务，所有请求均须携带 `protocol: 3`、`action`、`key_hash`、`member_id`、`task_id`（新随机 UUID，允许 `1–128` 位 `[A-Za-z0-9_-]`）。**严禁传入多余字段**，同一任务的所有动作沿用同一 `task_id`。
+
+| `action` | 附加字段 | 说明 |
+| --- | --- | --- |
+| `join` | `cost`（必填）；可选成对 `balance`、`rate` | 入队并尝试获取生成许可 |
+| `my-turn` | 无 | 查询当前排位、续期等待心跳，轮到时获取许可 |
+| `renew` | `lock_token` | 续租当前许可并返回新租期 |
+| `complete` | `lock_token`、`success`（布尔） | 上报最终结果并释放许可；仅 `success: true` 计入 V5 账本与上一位完成者 |
+| `leave` | 持锁时传 `lock_token` | 取消等待或释放未使用许可，不计用量 |
+
+### V5 计量字段
+
+| 字段 | 范围与单位 | 说明 |
+| --- | --- | --- |
+| `cost` | `0–100`（百分点） | 邀请制 `join` **必填**。非 V5 任务填 `0`；V5 估算公式：`max(0.001, round(1000 * width * height * steps / (832 * 1216 * 23 * 17)) / 1000)` |
+| `balance` | `0–100`（百分点） | 刚取得最新余额读数时与 `rate` 成对发送；无新读数时**同时省略**，切勿用 `0` 代替未知余额 |
+| `rate` | `0–100`（百分点/天） | 每日恢复百分点；有余额但恢复速度未知时填 `0` |
+
+### 许可状态机与示例
+
+**获准生成响应示例：**
 
 ```json
 {
@@ -94,54 +121,69 @@ const member_id = await sha256Hex(JSON.stringify([address, key_hash, deviceUUID]
 }
 ```
 
-1. **等待**。`position > 0` 为前方任务数，按 `poll_after_ms` 调用 `my-turn`，通常间隔 1500 毫秒。等待者 120 秒无更新会过期。`position === -1` 表示已离队。队列最多 100 项，`queue_size` 包含正在生成的任务。
-2. **开始**。仅当 `position === 0`、`lock_token` 非空、`lease_ms > 0` 同时成立时可开始一次上游请求。租期最长 60 秒，应保守扣除网络耗时。邀请制才有 `managed` 和 `warning`。提醒本身允许继续。
-3. **续租**。正常每 15 秒携带原令牌续租，检查令牌一致、租期有效。续租失败或本地期限已过，立即中止本地生成并停止出新请求。中止本地请求无法保证上游停算。
-4. **完成**。停止续租，收到明确成功时发送 `complete` 加 `success:true`，明确失败用 `false`。完成回执丢失时，可用原令牌重试完成动作。已移除任务的成功响应不证明曾经计入账本。上游已接收而结果未知时，停止续租并等租约过期，先核对结果再决定是否重试。
-5. **取消**。尚未生成时发送 `leave`。若授权响应丢失，先以原身份执行 `my-turn`，如仍持锁则携令牌释放。取消清理使用独立短超时，避免复用已经中止的信号。
+1. **等待中（`position > 0`）**：`position` 为前方任务数；按 `poll_after_ms`（通常 1500 ms）轮询 `my-turn`。等待任务 **120 秒**无更新自动过期。队列上限 100 项。
+2. **获准开始**：须同时满足 `protocol === 3`、`managed === true`、`position === 0`、`lock_token` 非空、`lease_ms > 0` 方可发起生图请求。单次租期最长 **60 秒**（本地计算截止时间应扣除网络耗时）。`warning: true` 仅作提醒，允许继续。
+3. **续租（`renew`）**：生成期间每 **15 秒**携带原 `lock_token` 续租，校验返回 `lock_token` 一致且 `lease_ms > 0`。若续租失败或本地租期已过，**立即中止本地请求**。
+4. **完成（`complete`）**：停止续租后上报 `success: true`（确认出图）或 `success: false`（确认失败）。完成回执丢失时可重试 `complete`，切勿重复生图；若上游结果未知，停止续租等待租约自然过期。
+5. **取消（`leave`）**：尚未生图时发送 `leave`（使用独立短超时）。若此前授权响应丢失导致无令牌 `leave` 返回 409，先调一次 `my-turn`，若已持锁再携令牌释放。
 
-`roster.current` 和 `previous` 可为 null，队列清空时上一位随之清空。`waiting` 按轮次排列并按成员去重，当前成员也可能另有等待任务。成员的 `self` 表示是否为同一编号。仅邀请制有 `number`。
-
-### 旧版兼容
-
-`legacy` 以 `key_hash` 分组，没有成员兑换和管理接口。协议 3 保持成员轮转，但 `join` 省略 `cost`、`balance`、`rate`，可附昵称与个性用语。协议 2 仅支持匿名任务，省略 `member_id`、成员资料、计量字段和 `success`，响应无 `roster`。不得在邀请制认证失败时静默降级。
+> 完成或离队后，响应返回 `position: -1`、`lock_token: null`、`lease_ms: 0`。
 
 ## 管理员接口
 
-仅限管理员可信环境使用。`POST /admin` 每次提交 `action` 和 `secret`，后者为完整管理员密钥。不要将其集成到普通成员客户端、URL、公开仓库或日志。
+路径：`POST /admin`（仅限管理员可信环境使用，严禁内置于普通成员客户端）。所有请求均须携带 `action` 与完整管理员密钥 `secret`。
 
-| action | 请求附加字段 | 效果 |
+| `action` | 附加字段 | 说明 |
 | --- | --- | --- |
-| `list` | 无 | 读取车队快照 |
-| `invite` | 新建时可传 `note`，补发传原 `id` | 额外返回 `invite`，有效 24 小时。新链接使此前未使用的链接失效 |
-| `update` | `id`、`active`（布尔）、`note`（字符串） | 更新启用状态与备注 |
-| `revoke` | `id` | 停用该成员，撤销所有绑定及未用邀请 |
-| `remove` | `id` | 仅删除尚未成功加入的成员记录 |
-| `policy` | `mode`、`daily`、`reserve` | 更新车队策略 |
+| `list` | 无 | 获取车队完整快照 |
+| `invite` | 新建可传 `note`（≤ 40 字符）；补发传原 `id` | 生成 24 小时有效的一次性邀请码（明文仅此次返回，同时作废原未用链接） |
+| `update` | `id`、`active`（布尔）、`note`（字符串） | 启用/暂停成员并更新备注 |
+| `revoke` | `id` | 暂停成员并撤销其全部设备绑定与未用邀请 |
+| `clear_avatar` | `id` | 清除成员头像 |
+| `remove` | `id` | 彻底移除成员记录、头像及全部绑定 |
+| `policy` | `mode`、`daily`、`reserve` | 更新 V5 用量策略 |
 
-`id` 为成员编号字符串，保留前导零。备注上限 40 个 UTF-16 代码单元。最多 64 条成员记录，每个成员最多 6 台设备。将 `invite` 填入同一可信根地址的 `#invite=` 片段即可构成完整邀请链接。仅创建或补发时返回明文。
+成功响应返回 `version`、`bound`（是否已绑定共用 Key）、`queue`（`current`/`previous`/`waiting`/`size`）、`members[]`（含 `id`/`note`/`nickname`/`active`/`devices`/`pending`/`usage`）、策略字段及（创建邀请时的）`invite`。
 
-成功响应包含 `version`、`bound`（已绑定共用 Key 哈希）、`queue`（`current`、`previous`、`waiting`、`size`）、`members` 数组与公共策略字段。成员条目含 `id`、`note`、`nickname`、`active`、`devices`（数量）、`pending`（有未过期邀请）、`usage`。
+## 策略与账本字段
 
-### 策略和个人账本
+以下字段出现在成员状态响应与管理员快照的 `members[].usage` 中：
 
-- `mode` 为 `observe`（仅统计）或 `protect`（保护）。与 `/health` 的服务模式不同。
-- `daily` 是备用每日恢复百分点，0–100。`reserve` 是公共预留百分点，0–50。`rate` 是生效的日恢复速度。`balance` 是推算公共余额，未知时为 null。`asOf` 是最近账户观测时间，无观测时为 0。
-- `usage.hour`、`usage.day`、`usage.week` 都是 `{count,cost}`，分别统计近 1 小时、24 小时、7 天的成功 V5 次数和消耗百分点。`usage.credit` 是个人积攒份额，可为负。`usage.until` 是冷却结束时间或 0。具体分配见[管理员指南](Admin.md)。
+| 字段 | 含义 |
+| --- | --- |
+| `mode` | 策略模式：`protect`（弹性共享）、`fair`（公平均分）、`observe`（仅统计） |
+| `daily` / `reserve` | 备用日恢复（0–100）/ 安全余量（0–50，默认 1） |
+| `rate` / `balance` / `asOf` | 当前生效日恢复速度 / 推算公共余额（未知为 `null`）/ 最近采样时间戳（无观测为 `0`） |
+| `usage.hour` / `day` / `week` | 近 1 小时、24 小时、7 天成功 V5 统计 `{ count, cost }` |
+| `usage.credit` | 个人结余百分点（负数为已透支） |
+| `usage.borrowLimit` | 当前透支上限百分点（`0` 为不可透支，`null` 为仅提醒） |
+| `usage.draining` | 布尔值，全队近 24 小时或 7 天消耗是否超过同期预计恢复量 |
+| `usage.resumeCredit` / `until` | 解冻目标结余（未冻结为 `null`）/ 预计解冻时间戳（无法估计或未冻结为 `0`） |
 
-## 失败与重试
+## 错误码与重试规范
 
-| HTTP | error | 客户端行为 |
+| HTTP | `error` | 客户端处理 |
 | --- | --- | --- |
-| 400 | `BAD_JSON`、`BAD_REQUEST`、`INVALID` | 修正 JSON 类型、字段和长度 |
-| 400 | `INVITE_INVALID`、`ALREADY_JOINED` | 先核对本机状态，再由管理员补发 |
-| 400 | `KEY_MISMATCH`、`DEVICE_BUSY` | 选择正确档案，或等本机当前生成结束再解绑 |
-| 400 | `NOT_FOUND`、`LIMIT` | 刷新管理列表，检查编号与设备或成员上限 |
-| 403 | `DENIED` | 检查管理员凭据、设备绑定、成员状态和档案 |
-| 405、413、415 | `METHOD_NOT_ALLOWED`、`BODY_TOO_LARGE`、`BAD_CONTENT_TYPE` | 检查 HTTP 方法、请求大小与媒体类型 |
-| 409 | `LEASE_LOST` | 已不能确认所有权，停止本地生成，不要继续使用原许可 |
-| 426 | `UPGRADE_REQUIRED` | 检查协议与邀请制 `join` 的计量字段 |
-| 429 | `pace`、`cooldown`、`reserve` | 任务已移出队列，按 `retryMs` 等待后再申请。`Retry-After` 为整秒，`X-Team-Reason` 为原因 |
-| 503 | `QUEUE_FULL`、`QUEUE_UNAVAILABLE`、`RESPONSE_TOO_LARGE`、`ADMIN_CONFIGURATION` | 队满时退避。服务异常时暂停请求，检查配置或联系管理员 |
+| 400 | `BAD_JSON`、`BAD_REQUEST`、`INVALID` | 检查 JSON 结构、字段类型、必填项与长度 |
+| 400 | `INVITE_INVALID`、`ALREADY_JOINED` | 先调用 `status` 核对本机状态，必要时由管理员补发 |
+| 400 | `KEY_MISMATCH`、`DEVICE_BUSY` | 切换正确 NAI 档案，或等待当前生图结束后再解绑 |
+| 400 | `NOT_FOUND`、`LIMIT` | 刷新列表，检查成员编号或成员/设备数量上限（64 / 6） |
+| 403 | `DENIED` | 检查密钥、设备绑定、成员启用状态与 NAI 档案 |
+| 405 / 413 / 415 | `METHOD_NOT_ALLOWED`、`BODY_TOO_LARGE`、`BAD_CONTENT_TYPE` | 检查请求方法、体积上限与 `Content-Type` |
+| 409 | `LEASE_LOST` | 无法确认锁所有权，立即停止本地生图，禁止继续使用原许可 |
+| 426 | `UPGRADE_REQUIRED` | 检查 `protocol` 及邀请制 `join` 计量字段 |
+| 429 | `pace`、`cooldown`、`quota`、`reserve` | 任务已移出队列，见下方 429 专项处理 |
+| 503 | `QUEUE_FULL`、`QUEUE_UNAVAILABLE`、`RESPONSE_TOO_LARGE`、`ADMIN_CONFIGURATION` | 队满时退避；服务异常时停止请求并提示检查配置 |
 
-`/health` 的 503 使用配置状态对象。第三方客户端应能忽略新增响应字段，遇到未知错误或不完整许可时禁止开始生成。
+### HTTP 429 专项处理
+
+在 `join` 或 `my-turn` 阶段收到 429 时，**任务已被移出队列**，切勿继续轮询 `my-turn`；响应头附带 `X-Team-Reason` 与向上取整到秒的 `Retry-After`（响应体含 `{ error, retryMs }`，`retryMs: 0` 表示无可靠预计时间，禁止自动重试）：
+
+| `error` | 含义 | 客户端建议 |
+| --- | --- | --- |
+| `pace` | 透支状态下未到下一张间隔时间 | 等待指定秒数后最多自动重新 `join` 一次 |
+| `cooldown` | 个人额度已冻结 | 提示解冻目标与预计时间，交由用户稍后刷新 `status` |
+| `quota` | 本张预计超出个人可用额度 | 提示降低分辨率/步数或等待恢复 |
+| `reserve` | 扣除全队预留后公共余量不足 | 提示等待公共余量恢复后重试 |
+
+> **旧版兼容说明**：未配置 `ADMIN_TOKEN` 的 `legacy` 实例按 `key_hash` 分组，无成员兑换与管理接口，支持协议 2（匿名 FIFO）与旧版协议 3。邀请制客户端认证失败时**严禁静默降级至旧协议**。

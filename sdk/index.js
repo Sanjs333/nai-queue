@@ -102,7 +102,7 @@ async function sendTeamRequest(url, body, fetchImpl) {
         throw new Error(t`无法确认设备是否已退出，请刷新用量。`);
     }
     if (!response.ok || !/^\d{3,}$/.test(result?.number) || typeof result.nickname !== 'string'
-        || !Number.isInteger(result.activeCount) || !['observe', 'protect'].includes(result.mode)
+        || !Number.isInteger(result.activeCount) || !['observe', 'protect', 'fair'].includes(result.mode)
         || !['hour', 'day', 'week'].every(k => Number.isInteger(result.usage?.[k]?.count) && Number.isFinite(result.usage[k].cost))) {
         throw new Error(t`无法读取车队用量，请确认排队服务已启用邀请制。`);
     }

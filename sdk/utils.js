@@ -46,8 +46,10 @@ export function cleanQueueRoster(value) {
         if (!labels) return null;
         const self = own(item, 'self');
         const number = own(item, 'number');
+        const avatarVer = own(item, 'avatar_ver');
         return typeof self === 'boolean' ? { ...labels, self,
-            ...(typeof number === 'string' && /^\d{3,12}$/.test(number) && { number }) } : null;
+            ...(typeof number === 'string' && /^\d{3,12}$/.test(number) && { number }),
+            ...(Number.isInteger(avatarVer) && avatarVer > 0 && { avatar_ver: avatarVer }) } : null;
     };
     const active = own(value, 'current'), last = own(value, 'previous'), list = own(value, 'waiting');
     const current = person(active), previous = person(last);

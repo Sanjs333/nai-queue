@@ -5,27 +5,190 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>NAI Queue · 首次部署</title>
+<title>NAI Queue · 部署</title>
 <style>
-*{box-sizing:border-box}body{margin:0;color:#163c36;background:#f6f7f3;font:16px/1.65 system-ui,sans-serif}main{max-width:700px;padding:32px 16px;margin:auto}section{padding:clamp(18px,4vw,30px);border:1px solid #dce6dc;border-radius:20px;background:white;margin-top:18px}h1,h2{margin:0}h1{font-size:30px}h2{font-size:20px}p{margin:10px 0;color:#405d57}label{display:block;font-weight:600;margin:14px 0 6px}input,button,.next{font:inherit;color:inherit;padding:10px 14px;border:1px solid #bdcfc8;border-radius:10px;background:#fff;min-width:0}input{width:100%}button,.next{cursor:pointer;font-weight:600;margin-top:10px}button:disabled{opacity:.45;cursor:auto}.next{display:inline-block;background:#007966;color:white;text-decoration:none;border:0}.next[hidden]{display:none}a{color:#006b59}strong{color:#007966}:focus-visible{outline:3px solid #e6ac34;outline-offset:3px}small{display:block;color:#5c4a1b;background:#f8edce;border-radius:10px;padding:10px 14px;margin-top:12px}output{display:block;overflow-wrap:anywhere;color:#824224}code{overflow-wrap:anywhere}
-</style></head>
-<body><main><strong>NAI Queue</strong><h1>部署第一个车队</h1>
-<p>仅限首次部署。已有车队请在原 Worker 上更新，保留成员和用量记录。</p>
-<section><h2>1 · 保存管理员密钥</h2>
-<p>在本机生成随机密钥，保存在密码管理器中。关闭页面后密钥会清空。</p>
-<label for="key">管理员密钥 · ADMIN_TOKEN</label>
-<input type="password" id="key" autocomplete="off" readonly>
-<button id="generate">生成随机密钥</button> <button id="copy" disabled>复制</button> <button id="show" disabled>显示</button>
-<output id="copied" role="status"></output>
-<small>密钥用于登录管理页。请勿发送给成员，复制后注意剪贴板安全。</small></section>
-<section><h2>2 · 打开 Cloudflare 部署向导</h2>
-<p>填写发布者提供的公开 GitHub 或 GitLab 仓库首页地址。在 Cloudflare 登录、关联 Git 账号，将上一步的密钥粘贴到 ADMIN_TOKEN，确认目标账号和项目名后再部署。</p>
-<label for="repository">公开仓库地址</label><input type="url" id="repository" placeholder="https://github.com/组织名/仓库名" autocomplete="off" spellcheck="false">
-<output id="error" role="status"></output><a class="next" id="open" rel="noopener noreferrer" target="_blank" hidden>前往 Cloudflare ↗</a>
-<p>只有本地源码时，请按 <code>docs/Deploy.md</code> 的命令行步骤操作。</p></section>
-<section><h2>3 · 检查服务并邀请成员</h2>
-<p>打开部署后的网址，确认显示「邀请制已配置」。进入管理员控制台，先给自己发一条邀请，在选好共用 NAI 档案的客户端中加入。</p>
-<p>确认编号后，为每人生成不同的邀请链接。首次建议选择「仅统计」。</p></section></main>
+:root{
+  color-scheme:light dark;
+  --bg:#fafafa;--surface:#ffffff;--surface-2:#f4f4f5;--border:#e4e4e7;--border-strong:#d4d4d8;
+  --ink:#18181b;--muted:#71717a;--accent:#18181b;--accent-fg:#fafafa;--accent-hover:#27272a;
+  --ok:#10b981;--err:#ef4444;--ring:#18181b;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#09090b;--surface:#111113;--surface-2:#18181b;--border:#27272a;--border-strong:#3f3f46;
+    --ink:#f4f4f5;--muted:#a1a1aa;--accent:#fafafa;--accent-fg:#09090b;--accent-hover:#e4e4e7;
+    --ok:#34d399;--err:#f87171;--ring:#e4e4e7;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:560px;margin:0 auto;padding:32px 16px 56px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+.brand svg{width:24px;height:24px;flex-shrink:0}
+.badge{font-size:12px;color:var(--muted);border:1px solid var(--border);background:var(--surface);padding:2px 8px;border-radius:999px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;margin-bottom:14px}
+.tab{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,color .15s}
+.tab[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.tab svg{width:14px;height:14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:15px;margin-bottom:12px}
+.step-head{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+.step-num{width:22px;height:22px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border-strong);font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;font-variant-numeric:tabular-nums}
+.step-num.done{background:var(--ok);border-color:var(--ok);color:#fff}
+h2{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em}
+.sub{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
+.field{display:flex;align-items:center;gap:6px}
+.input-wrap{position:relative;flex:1;min-width:0}
+input{width:100%;height:34px;padding:0 10px;border:1px solid var(--border-strong);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit;font-size:13.5px;outline:none;transition:border-color .15s}
+input:focus{border-color:var(--ring)}
+input.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;padding-right:98px}
+.inline-actions{position:absolute;right:3px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:1px}
+button,.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:34px;padding:0 12px;border-radius:7px;border:1px solid var(--border-strong);background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .15s,border-color .15s,opacity .15s}
+button:hover:not(:disabled),.btn:hover{background:var(--surface-2)}
+button:disabled{opacity:.35;cursor:not-allowed}
+.icon-btn{width:28px;height:28px;padding:0;border:0;background:transparent;border-radius:6px;color:var(--muted)}
+.icon-btn:hover:not(:disabled){background:var(--surface-2);color:var(--ink)}
+.icon-btn.ok{color:var(--ok)}
+.icon-btn svg,.btn svg,button svg{width:15px;height:15px;flex-shrink:0}
+.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+.primary:hover:not(:disabled){background:var(--accent-hover);color:var(--accent-fg)}
+.btn[hidden],[hidden]{display:none !important}
+.hint{margin-top:7px;font-size:12px;color:var(--muted);min-height:16px;display:flex;align-items:center;gap:6px}
+.hint.err{color:var(--err)}
+.hint.ok{color:var(--ok)}
+.checklist{margin:11px 0 0;padding:10px 12px;border-radius:8px;background:var(--surface-2);list-style:none;display:grid;gap:6px;font-size:12.5px;color:var(--muted)}
+.checklist li{display:flex;align-items:center;gap:8px}
+.checklist b{color:var(--ink);font-weight:500}
+.checklist a{color:var(--ink);text-decoration:underline;text-underline-offset:3px;font-weight:500}
+.checklist a:hover{opacity:.75}
+.dot{width:5px;height:5px;border-radius:999px;background:var(--muted);flex-shrink:0}
+.code-box{position:relative;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:11px 40px 11px 12px;font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:auto;margin:0;color:var(--ink)}
+.code-copy{position:absolute;top:7px;right:7px}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted);margin-top:14px;padding:0 2px}
+.foot code,.sub code{background:var(--surface-2);padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media (max-width:520px){
+  main{padding:18px 12px 44px}
+  input,button,.btn{height:38px}
+  input.mono{padding-right:108px}
+  .icon-btn{width:32px;height:32px}
+  .repo-field{flex-direction:column;align-items:stretch}
+  .repo-field .btn.primary{width:100%}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="6" fill="currentColor"/><path d="M7 8.5h10M7 12h7M7 15.5h4.5" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="1.5" fill="#10b981"/></svg>
+      <span>NAI Queue</span>
+    </div>
+    <span class="badge">首次部署</span>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="部署方式">
+    <button class="tab" id="tabCloud" role="tab" aria-selected="true" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+      云端一键部署
+    </button>
+    <button class="tab" id="tabCli" role="tab" aria-selected="false" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      本地命令行
+    </button>
+  </div>
+
+  <section class="card">
+    <div class="step-head">
+      <span class="step-num" id="step1Num">1</span>
+      <div>
+        <h2>准备管理员密钥 (ADMIN_TOKEN)</h2>
+        <p class="sub">可直接自定义输入（至少 15 位），或点右侧图标随机生成。</p>
+      </div>
+    </div>
+    <div class="field">
+      <div class="input-wrap">
+        <input type="password" id="key" aria-label="管理员密钥" class="mono" placeholder="输入自定义密钥，或点右侧随机生成" autocomplete="off" spellcheck="false">
+        <div class="inline-actions">
+          <button class="icon-btn" id="generate" type="button" title="随机生成密钥" aria-label="随机生成密钥">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </button>
+          <button class="icon-btn" id="show" type="button" title="显示 / 隐藏" aria-label="显示或隐藏密钥" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button class="icon-btn" id="copy" type="button" title="复制密钥" aria-label="复制密钥" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <output id="copied" class="hint" role="status"></output>
+  </section>
+
+  <section class="card" id="panelCloud">
+    <div class="step-head">
+      <span class="step-num" id="step2Num">2</span>
+      <div>
+        <h2>跳转到 Cloudflare 部署</h2>
+        <p class="sub">需要公开的 GitHub 或 GitLab 仓库地址。</p>
+      </div>
+    </div>
+    <div class="field repo-field">
+      <div class="input-wrap">
+        <input type="url" id="repository" aria-label="公开仓库地址" placeholder="https://github.com/用户名/仓库名" autocomplete="off" spellcheck="false">
+      </div>
+      <a class="btn primary" id="open" rel="noopener noreferrer" target="_blank" hidden>
+        前往部署
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+      </a>
+    </div>
+    <output id="error" class="hint err" role="status"></output>
+    <ul class="checklist">
+      <li><span class="dot"></span><span>点击上方 <b>前往部署</b>，按提示登录 Cloudflare 并授权连接 GitHub / GitLab</span></li>
+      <li><span class="dot"></span><span>在 <b>ADMIN_TOKEN</b> 栏粘贴第 1 步保存的密钥</span></li>
+      <li><span class="dot"></span><span>保留默认 <b>QUEUE</b> 绑定，点击 Deploy 完成构建</span></li>
+    </ul>
+  </section>
+
+  <section class="card" id="panelCli" hidden>
+    <div class="step-head">
+      <span class="step-num">2</span>
+      <div>
+        <h2>在项目根目录执行命令</h2>
+        <p class="sub">使用 Node.js 24，部署前核对账号和 wrangler.toml 中的服务名称。</p>
+      </div>
+    </div>
+    <div style="position:relative">
+      <pre class="code-box" id="cliCode">npm ci
+npx wrangler login
+npx wrangler whoami
+npm run deploy
+npx wrangler secret put ADMIN_TOKEN</pre>
+      <button class="icon-btn code-copy" id="copyCli" type="button" title="复制命令" aria-label="复制命令">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+    </div>
+    <output id="cliStatus" class="hint" role="status"></output>
+    <ul class="checklist">
+      <li><span class="dot"></span><span>执行最后一条命令出现提示后，粘贴第 1 步保存的密钥</span></li>
+      <li><span class="dot"></span><span>更新前确认队列已清空，保留原服务名称和存储绑定，再运行 <b>npm run deploy</b></span></li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <div class="step-head">
+      <span class="step-num">3</span>
+      <div>
+        <h2>打开管理页并绑定车队</h2>
+        <p class="sub">部署后访问 <code>/admin</code> 登录，先给自己发一条邀请并在客户端加入，即完成绑定。</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>本地离线助手 · 密钥仅保留在当前页面</span>
+    <span><a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer" style="color:inherit">Cloudflare ↗</a></span>
+  </div>
+</main>
 <script>
 'use strict';
 function deployLink(address) {
@@ -40,35 +203,97 @@ function deployLink(address) {
 }
 const el = id => document.getElementById(id);
 const key = el('key');
+const setTab = mode => {
+    const cloud = mode === 'cloud';
+    el('tabCloud').setAttribute('aria-selected', String(cloud));
+    el('tabCli').setAttribute('aria-selected', String(!cloud));
+    el('panelCloud').hidden = !cloud;
+    el('panelCli').hidden = cloud;
+};
+el('tabCloud').onclick = () => setTab('cloud');
+el('tabCli').onclick = () => setTab('cli');
+
+const syncKeyState = () => {
+    const len = Array.from(key.value.trim()).length;
+    const valid = len >= 15;
+    el('show').disabled = len === 0;
+    el('copy').disabled = !valid;
+    syncDeployment(valid);
+    el('step1Num').classList.toggle('done', valid);
+    if (!len) {
+        el('copied').className = 'hint';
+        el('copied').textContent = '';
+    } else if (!valid) {
+        el('copied').className = 'hint err';
+        el('copied').textContent = '还差 ' + (15 - len) + ' 个字符（至少 15 位）。';
+    } else {
+        el('copied').className = 'hint ok';
+        el('copied').textContent = '密钥长度符合要求，记得复制保存。';
+    }
+};
+key.oninput = syncKeyState;
+
 el('generate').onclick = () => {
-    if (key.value && !confirm('重新生成会覆盖当前页面的密钥。继续吗？')) return;
-    key.value = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
-    key.type = 'password'; el('show').textContent = '显示';
-    el('copy').disabled = el('show').disabled = false;
-    el('copied').textContent = '请先保存密钥。';
+    if (key.value && !confirm('重新生成会覆盖当前密钥，继续吗？')) return;
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    key.value = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+    key.type = 'password';
+    syncKeyState();
 };
 el('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(key.value); el('copied').textContent = '已复制。'; }
-    catch { key.select(); el('copied').textContent = '浏览器无法复制，请手动复制。'; }
+    try {
+        await navigator.clipboard.writeText(key.value);
+        el('copy').classList.add('ok');
+        el('copied').className = 'hint ok';
+        el('copied').textContent = '已复制到剪贴板。';
+        setTimeout(() => el('copy').classList.remove('ok'), 1600);
+    } catch {
+        key.type = 'text';
+        key.select();
+        el('copied').className = 'hint err';
+        el('copied').textContent = '浏览器限制自动复制，请手动复制已选中内容。';
+    }
 };
 el('show').onclick = () => {
     key.type = key.type === 'password' ? 'text' : 'password';
-    el('show').textContent = key.type === 'password' ? '显示' : '隐藏';
 };
-el('repository').oninput = () => {
+el('copyCli').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText(el('cliCode').textContent);
+        el('copyCli').classList.add('ok');
+        setTimeout(() => el('copyCli').classList.remove('ok'), 1600);
+        el('cliStatus').textContent = '已复制命令。';
+    } catch {
+        el('cliStatus').textContent = '复制失败，请手动复制上方命令。';
+    }
+};
+function syncDeployment(validKey) {
     const link = el('open');
     link.hidden = true; link.removeAttribute('href'); el('error').textContent = '';
+    el('step2Num').classList.remove('done');
     if (!el('repository').value.trim()) return;
-    try { link.href = deployLink(el('repository').value.trim()); link.hidden = false; }
-    catch { el('error').textContent = '请核对公开仓库首页地址，移除分支、参数或 .git 后缀。'; }
-};
-const repository = '';
+    try {
+        const target = deployLink(el('repository').value.trim());
+        if (!validKey) {
+            el('error').textContent = '请先设置至少 15 个字符的管理员密钥。';
+            return;
+        }
+        link.href = target;
+        link.hidden = false;
+        el('step2Num').classList.add('done');
+    } catch {
+        el('error').textContent = '请填公开 GitHub / GitLab 仓库首页地址（去掉分支、参数或 .git）。';
+    }
+}
+el('repository').oninput = syncKeyState;
+const repository = "https://github.com/Sanjs333/nai-queue";
 if (repository) {
     el('repository').value = repository;
     el('repository').oninput();
 }
 window.addEventListener('pagehide', () => {
-    key.value = ''; el('copy').disabled = el('show').disabled = true;
-    el('copied').textContent = '';
+    key.value = ''; syncKeyState();
 });
-</script></body></html>
+</script>
+</body>
+</html>

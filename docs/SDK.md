@@ -1,48 +1,132 @@
-# JavaScript SDK
+# 第三方插件接入指南（JavaScript SDK）
 
-将整个 `sdk/` 目录放入自己的项目，从 `sdk/index.js` 导入 ES 模块。无需安装运行依赖。使用支持 Fetch、Web Crypto 和 AbortController 的 HTTPS 页面或 Node.js 24。完整示例见 [JavaScript](../examples/client.mjs)。
+[返回首页](../README.md) · [HTTP API 参考](API.md) · [SDK 源码](../sdk/index.js) · [JS 示例](../examples/client.mjs) · [Python 示例](../examples/status.py)
 
-## 首次加入
+本指南面向希望接入 NAI Queue 车队的 **JavaScript / TypeScript 插件**（如 SillyTavern 扩展、浏览器插件或 Node.js 工具）。其他语言请直接参阅 [HTTP API 参考（协议 3）](API.md)。
 
-在本机为每个用户、每个独立客户端生成一次 `crypto.randomUUID()`。将这个 UUID 安全保存为 `deviceId`，必须等写入成功后再兑换邀请。成员只填写邀请链接和昵称。调用方从自己的凭据存储提供共享 Key。
+## 接入原理
+
+引入项目内置 SDK 后，SDK 会自动完成**邀请兑换、排队轮询、租约续期与结果上报**；插件只需负责三件事：
+
+1. 持久化保存本设备的随机 `deviceId`（UUID v4）与确认后的 `queueUrl`。
+2. 在发起单张 NovelAI 生图请求前，用 `queue.run()` 包装原有的生图函数。
+3. 通过回调向用户展示排队状态与错误提示。
+
+> **单张原则**：批量生图必须拆分为单张任务，每张调用一次 `queue.run()`。若采用前后端分离架构，仅在最终发请求的一端调用 SDK，避免同一张图重复排队。
+
+## 第 1 步：引入 SDK
+
+将仓库中的 [sdk/](../sdk/) 目录（含 `index.js`、`coordinator.js`、`utils.js`）完整复制到你的插件目录，保持三文件相对路径不变。
+
+- **运行环境**：支持 ES Modules、`fetch`、Web Crypto 与 `AbortController` 的 HTTPS 浏览器环境或 Node.js 24+，**零外部依赖**。
 
 ```js
 import { createQueue, invitationService, estimateV5Cost } from './sdk/index.js';
-
-const queueUrl = invitationService(invitationLink);
-const queue = createQueue({ queueUrl, apiKey, deviceId });
-const profile = await queue.redeem({ invitationLink, nickname, motto: '' });
 ```
 
-核对链接中的服务域名。兑换成功后仅保留服务地址和原有设备身份，清除链接。SDK 在本地计算哈希，排队服务收不到明文 Key、设备 UUID、提示词或生成结果。请勿在日志中输出邀请、请求体、Key、设备身份和锁令牌。服务端返回的名称和用语应按纯文本展示。
+## 第 2 步：加入车队与恢复连接
 
-下次通过相同的 `createQueue({ queueUrl, apiKey, deviceId })` 恢复。若兑换后断网，SDK 会请求一次成员状态，仍无法确认时请恢复网络后使用原设备调用 `status()`。若已加入，返回当前绑定，检查成员编号再继续。切换设备请管理员为原成员补发链接。
-
-| 方法 | 用途 |
-| --- | --- |
-| `await queue.status()` | 查看编号、资料、车队余量和个人 usage.hour、day、week |
-| `await queue.profile({ nickname, motto })` | 更新资料，昵称必填，省略 motto 会清空用语 |
-| `await queue.unbind()` | 解绑当前设备。等生成结束，确认返回 unbound 为 true 后再清除连接 |
-
-## 每次生成一张
+加入界面只需让用户输入**完整邀请链接**、**昵称**与可选的**个性用语**，从插件当前选中的 NAI 档案读取 `apiKey`（切勿索要管理员密钥）。
 
 ```js
-const image = await queue.run({
-    cost: estimateV5Cost({ width: 832, height: 1216, steps: 23 }),
-    signal: cancelController.signal,
-    onWait: ({ position, roster }) => displayQueue(position, roster),
-    onWarning: () => showUsageNotice(),
-    onCleanupError: error => reportQueueError(error.code),
-    generate: signal => generateOneImage({ signal }),
-});
+// store 由插件自行实现，用于持久化当前用户与档案对应的 deviceId（保存失败必须抛错）
+// trustedOrigin 为用户确认过的服务来源，例如 'https://queue.example.org'
+
+async function joinTeam({ invitationLink, trustedOrigin, apiKey, nickname, motto = '', store }) {
+    const queueUrl = invitationService(invitationLink);
+    if (new URL(queueUrl).origin !== trustedOrigin) {
+        throw new Error('邀请链接与已确认的服务地址不一致');
+    }
+
+    // 必须先持久化 deviceId，再发起兑换，防止响应丢失导致无法恢复
+    let deviceId = await store.load(queueUrl);
+    if (!deviceId) {
+        deviceId = crypto.randomUUID();
+        await store.save(queueUrl, deviceId);
+    }
+
+    const queue = createQueue({ queueUrl, apiKey, deviceId });
+    const profile = await queue.redeem({ invitationLink, nickname, motto });
+    return { queueUrl, queue, profile };
+}
+
+async function resumeTeam({ queueUrl, apiKey, store }) {
+    const deviceId = await store.load(queueUrl);
+    if (!deviceId) throw new Error('本机无绑定记录，请联系管理员补发邀请');
+    const queue = createQueue({ queueUrl, apiKey, deviceId });
+    return { queue, profile: await queue.status() };
+}
 ```
 
-- 每张图单独调用一次。传入真实宽高和步数，估算单位为公共额度的百分点。非 V5 任务显式传 `cost: 0`。估值未经实际账单校准。
-- 可选的 `balance` 和 `rate` 必须成对传入，分别为近期剩余百分点和每日恢复百分点，范围 0 到 100。SDK 不访问 NAI 账户，缺少近期观测时省略两项，避免用过期数据反复覆盖账本。
-- 回调必须把收到的 **signal** 传给底层请求，仅在确认成功后返回结果。HTTP 失败也要抛错。确认上游未执行时可令错误的 `queueReleaseSafe = true` 立即释放。超时、取消或结果未知时 SDK 让租约到期，请先核实结果再重试。
-- `onWait`、`onAcquired` 接收位置、队列长度和名单，`onRoster` 接收续租时的新名单，`onWarning` 提醒检查用量。触发短暂限速时自动等待一次。持续保护抛出 `QUEUE_PROTECTION`，可读取 `retryAfter` 秒数。遇到 `QUEUE_LEASE_LOST` 时检查生成结果。完成上报失败会通知 `onCleanupError` 并保留已拿到的图片，此次统计可能缺失。
-- 旧式服务可直接使用 `withQueue({ queueUrl, apiKey, run })` 走协议 2。追加 `queueMember: { id: deviceId, nickname, motto }` 走旧式协议 3。邀请制请使用上面的 `createQueue`。另导出 `hashKey(apiKey)` 计算去除首尾空白后 Key 的 SHA-256 小写十六进制摘要。
+- **首次加入**：先保存 `deviceId` 再调用 `redeem()`；成功后保存 `queueUrl`，展示 `profile.number`（成员编号）并清空邀请输入框。
+- **重启恢复**：使用同一 `queueUrl`、`apiKey` 和 `deviceId` 调用 `resumeTeam()`，**切勿每次启动或每次生图重新生成 UUID**。
+- **服务端接入**：服务端须校验允许访问的队列来源；可通过 `createQueue({ queueUrl, apiKey, deviceId, fetchImpl })` 注入自定义 `fetch`，切勿将服务端明文 `apiKey` 回传至浏览器。
 
-## Python 状态示例
+## 第 3 步：包装单张生图函数
 
-[status.py](../examples/status.py) 使用 Python 3.10+ 标准库。由本地应用安全提供已绑定设备的 `QUEUE_URL`、`QUEUE_DEVICE_ID` 和 `NAI_API_KEY` 环境变量后运行 `python examples/status.py`。地址采用 HTTPS 小写域名，末尾包含 `/`，省略默认端口与邀请片段。脚本仅读取成员编号和近 24 小时统计。不要向其他成员或应用转交设备凭据。
+假设 `generateOne(parameters, { signal })` 是插件原有的单张生图函数（需将 `signal` 透传给底层请求，成功返回图片结果，HTTP 失败或响应无效时抛错）：
+
+```js
+async function generateImage({ queue, parameters, isV5, observation, signal, generateOne, ui }) {
+    const cost = isV5 ? estimateV5Cost(parameters) : 0;
+
+    return queue.run({
+        cost,
+        balance: observation?.balance,
+        rate: observation?.rate,
+        signal,
+        // 必须使用回调传入的 leaseSignal，确保租约失效或用户取消时能及时中止请求
+        generate: leaseSignal => generateOne(parameters, { signal: leaseSignal }),
+        onWait: state => ui.showQueue(state),
+        onAcquired: state => ui.showQueue(state),
+        onRoster: roster => ui.showRoster(roster),
+        onWarning: () => ui.showUsageNotice(),
+        onCleanupError: error => ui.showReportError(error.code),
+    });
+}
+```
+
+### `queue.run()` 参数与回调
+
+| 字段 | 说明 |
+| --- | --- |
+| `cost` | **必填**。V5 任务调用 `estimateV5Cost({ width, height, steps })` 计算（三者须为正整数）；非 V5 任务填 `0` |
+| `balance` / `rate` | **可选（须成对传入）**。刚获取新账户余额时传入，单位均为百分点（0–100，如 `balance: 72, rate: 12`）；无新读数时同时省略 |
+| `signal` | **可选**。外部 `AbortSignal`，用于用户主动取消排队或生图 |
+| `generate` | **必填**。获准生成后执行的函数，接收 `leaseSignal`，返回最终生图结果 |
+| `onWait` / `onAcquired` | **可选**。接收 `{ position, queue_size, roster, warning? }`，分别在等待排队与获准生成时触发 |
+| `onRoster` | **可选**。续租时接收最新名单 `{ current, previous, waiting }`（昵称与用语必须按纯文本渲染） |
+| `onWarning` | **可选**。收到用量提醒或短暂限速重排时触发，不代表任务失败 |
+| `onCleanupError` | **可选**。释放许可或上报结果失败时触发；若已拿到图片请保留图片并提示统计可能缺失，切勿自动重画 |
+
+> SDK 不主动查询 NovelAI 余额。若客户端不提供 `balance`/`rate` 采样，队列轮转与用量统计仍正常工作，但 V5 保护仅作提醒。
+
+## 第 4 步：成员资料与状态管理
+
+| 方法 | 说明 |
+| --- | --- |
+| `await queue.status()` | 获取成员编号、资料、车队策略与 `usage`（含近 1 小时/24 小时/7 天用量及个人结余，字段见 [策略与账本](API.md#策略与账本字段)） |
+| `await queue.profile({ nickname, motto })` | 更新昵称与个性用语并返回最新状态（省略 `motto` 会清空原用语） |
+| `await queue.unbind()` | 解绑当前设备；确认返回 `unbound === true` 后再清除本地配置 |
+| 上传 / 清除头像 | 当前 SDK 未封装头像接口，请直接调用 [HTTP 成员接口](API.md#成员接口) 的 `avatar` 动作 |
+
+## 第 5 步：错误处理规范
+
+| 错误类型 / `error.code` | 建议处理方式 |
+| --- | --- |
+| `TypeError`、`RangeError` | 检查邀请链接格式、UUID、资料长度、图片参数或计量数值范围 |
+| `INVITE_INVALID`、`ALREADY_JOINED`、`KEY_MISMATCH` | 提示核对当前 NAI 档案与本机绑定，必要时联系管理员补发链接 |
+| `DENIED`、`QUEUE_MEMBER`、`DEVICE_BUSY` | 提示检查成员状态；本机正在生成时需等任务结束后再解绑 |
+| `QUEUE_PROTECTION` | 展示 `error.message` 与 `error.retryAfter`（秒，`0` 表示无预计时间）。SDK 在前台短暂限速时会自动重排一次；其余限制交由用户决定是否重试 |
+| `QUEUE_LEASE_LOST`、`QUEUE_RUN_FAILED`、`AbortError` | 停止当前任务；若已发出上游请求，提示用户先核对是否出图，避免重复扣费 |
+| `QUEUE_TIMEOUT`、`QUEUE_NETWORK_ERROR`、`QUEUE_UNAVAILABLE` | 提示检查网络或排队服务状态，**严禁跳过排队直接生图** |
+| `QUEUE_BAD_RESPONSE`、`QUEUE_UPGRADE_REQUIRED`、`QUEUE_HTTP_ERROR` | 提示核对服务地址与版本，停止本次任务 |
+
+> **释放锁标记**：仅当你确定 NovelAI 请求**尚未执行**（例如参数校验失败或明确返回 HTTP 错误）时，才可在 `generate` 抛出的错误上设置 `error.queueReleaseSafe = true`（SDK 也会将 `error.code === 'NAI_HTTP_ERROR'` 视为可立即释放）。超时、断网或结果不明时切勿设置，SDK 会停止续租并等待租约自然过期。
+
+## 接入自检清单
+
+1. 在测试车队中用两个不同 `deviceId` 加入，重启插件后两者成员编号均保持不变。
+2. 用模拟异步函数代替真实生图，同时提交多张任务，确认每次仅执行 1 个任务且两成员按轮次交替。
+3. 测试主动取消等待任务（应立即离队），以及模拟续租失败（`leaseSignal` 应触发中止）。
+4. 分别测试成功、失败、取消三种路径，确认仅「成功且 `cost > 0`」的 V5 任务计入用量统计。

@@ -1,58 +1,92 @@
-# 部署第一个车队
+# 部署与更新指南
 
-一位管理员部署一次，所有成员接入同一个服务。网页、排队 API、成员记录和用量账本随 Worker 一起提供。一个邀请制实例对应一个车队和一个共用 NAI 档案。已有实例请先看[升级指南](Upgrade.md)。
+[返回首页](../README.md) · [云端一键部署](#方式一云端一键部署推荐) · [命令行部署](#方式二命令行部署) · [验证部署](#验证部署结果) · [更新服务](#更新已有服务)
 
-## 先准备好
+每个车队只需由一位管理员部署一次，准备一个 Cloudflare 账号即可。若已有运行中的车队，请直接查看 [更新已有服务](#更新已有服务)，勿重复新建实例。
 
-- 能使用 Workers 和 Durable Objects 的 Cloudflare 账号。使用快速部署按钮还需要 GitHub 或 GitLab 账号，以及创建代码仓库的权限。
-- 在密码管理器里生成一串独立随机字符作为 `ADMIN_TOKEN`，建议 32 位以上，至少 24 位。保存在管理员自己的密码库里。不要使用 NAI Key、Cloudflare 令牌、常用密码或仓库示例值。
-- 首次创建前核对账号与项目名。默认名称为 `nai-queue`，若已有同名服务请先确认用途，避免覆盖其他车队。
+## 方式一：云端一键部署（推荐）
 
-## 方式一 · 在浏览器中部署
+手机和电脑均可操作，无需下载代码。
 
-下载源码后，双击打开 [部署助手](../web/deploy.html)，可离线生成管理员密钥。若发布者已经预填仓库地址，直接进入 Cloudflare 即可。密钥不会随跳转提交，请自行保存在密码管理器里。
+1. 点击项目首页的 **Deploy to Cloudflare** 按钮。
+2. 登录 Cloudflare，按提示授权连接 GitHub / GitLab。
+3. 在 `ADMIN_TOKEN` 一栏填入管理员密码（至少 15 位，切勿填写 NAI 密钥），保留默认 `QUEUE` 绑定并点击部署。
+4. 若页面未出现 `ADMIN_TOKEN` 输入框，部署完成后进入 **Workers & Pages → 目标 Worker → Settings → Variables and Secrets**，新增 `ADMIN_TOKEN`（类型选 **Secret**），保存并重新部署。
+5. 打开 Worker 生产地址，确认页面显示「邀请制已就绪」。
 
-![首次部署助手](setup.png)
+> 电脑端也可下载解压源码后，双击 `web/deploy.html` 用浏览器离线生成随机密钥。
 
-适用于发布者已提供 **Deploy to Cloudflare** 按钮的公开仓库。若手上是本地源码包，使用下方命令行方式。
+![部署助手示例](setup.png)
 
-1. 从项目首页点击 **Deploy to Cloudflare**。核对来源仓库，选择自己的 Cloudflare 账号。
-2. 按页面提示连接 GitHub 或 GitLab，确认新仓库归属和 Worker 名称。Cloudflare 会在你的 Git 账号下创建项目副本并配置构建。
-3. 在密钥配置中填写 `ADMIN_TOKEN`，使用第一步准备的独立密钥。保留项目自带的 `QUEUE` 绑定与 SQLite 迁移。无需填写任何成员资料或 NAI Key。
-4. 确认部署并等待构建完成。在 Workers 控制台选择这个 Worker，打开生产地址。若没有生产网址，先在域名与路由设置中启用自己的 `workers.dev` 地址。
-5. 若向导没有显示密钥输入框，先到该 Worker 的 **Settings → Variables and Secrets**，新增类型为 **Secret** 的 `ADMIN_TOKEN` 并部署更改。然后按下面的步骤验收。
+## 方式二：命令行部署
 
-> 缺少密钥时，兼容模式可能允许旧客户端按 Key 哈希直接排队。确认邀请制已启用后再分发地址。不要将真实密钥写入 Git、构建日志或普通变量示例文件。
-
-## 方式二 · 从独立源码部署
-
-建议使用 Node.js 24 和 npm。在包含 `wrangler.toml` 的项目根目录打开终端。
+适用于本地源码压缩包部署（需电脑与 Node.js 24+）。在项目根目录打开终端：
 
 ```sh
+# 1. 安装依赖并登录 Cloudflare
 npm ci
+npm run check
 npx wrangler login
 npx wrangler whoami
+
+# 2. 部署并设置管理员密钥（至少 15 位，勿用 NAI 密钥）
 npm run deploy
 npx wrangler secret put ADMIN_TOKEN
 ```
 
-登录后先检查目标账号再执行部署。最后一条命令会交互式读取密钥，请在提示出现后粘贴。不要把值拼到命令行中。首次部署到设置好密钥之间不要分发地址。若使用新名称，请在首次部署前确认 `wrangler.toml` 中的 `name` 与目标一致，后续维护同一实例时保留该名称。
+终端提示输入时粘贴密钥，完成后打开命令返回的生产地址即可。
 
-## 用两台设备验收
+## 验证部署结果
 
-![部署后的服务首页](home.png)
+以下路径均基于部署后的生产域名（以 `https://queue.example.org` 为例）：
 
-1. 打开服务首页，再打开同一地址的 `/health`，检查状态、协议和模式。这个响应只能说明服务配置状态，仍需实际验证存储和排队。
-2. 进入 `/admin`，用独立管理员密钥登录。先切到「仅统计」，为自己生成第一条链接，在客户端选对共用 NAI 档案并加入。**首次成功加入会绑定共用 Key 的哈希。**
-3. 查看自己的成员编号。刷新控制台后这条记录仍应存在。再为第二位成员生成不同的链接，私下发送。具体操作见[管理员指南](Admin.md)和[成员指南](Members.md)。
-4. 用两个客户端验证排队。若要测试实际生图，先确认愿意承担 NAI 消耗。两人各提交多张，观察同一时刻只有一位获得授权。确认 V5 估算与实际余量变化接近后再考虑开启保护。
+| 路径 | 预期结果 |
+| --- | --- |
+| `/` | 页面显示「邀请制已就绪」 |
+| `/health` | 返回 `ok: true`、`mode: "managed"`、`protocols: [3]` |
+| `/admin` | 输入 `ADMIN_TOKEN` 后可进入管理控制台 |
+| `/help` | 显示服务说明与当前配置状态 |
 
-浏览器直连无需安装酒馆后端。使用拟绘后台生图的成员还需要其酒馆管理员[配置排队来源](Members.md)。
+![邀请制服务首页](home.png)
 
-## 费用与官方说明
+| 异常现象 | 处理方式 |
+| --- | --- |
+| 显示「旧版兼容模式」 | 未配置 `ADMIN_TOKEN`，请在 Worker 生产环境中添加该 Secret 并重新部署 |
+| 显示「配置待修复」或 `/health` 返回 503 | 检查 `ADMIN_TOKEN` 是否满 15 位，以及 `QUEUE` 绑定是否完整 |
+| `/admin` 登录失败 | 核对密钥是否完整（注意空格）；忘记密钥请按 [更换管理员密钥](#更换管理员密钥) 重置 |
 
-排队轮询、续租、存储和构建都可能消耗 Cloudflare 额度。部署前请核对账号套餐和用量，尤其是长期运行的多人车队。
+验证通过后，前往 [管理员指南 · 首次配置](Admin.md#首次配置) 完成车队绑定与邀请。
 
-- [快速部署按钮和自动配置](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
-- [Worker 密钥管理](https://developers.cloudflare.com/workers/configuration/secrets/)
-- [Durable Objects 计费](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+## 更新已有服务
+
+更新代码不会影响原有域名、管理员密钥、成员与用量数据，**切勿删除 Durable Objects 存储或修改绑定名称**。
+
+### 自动更新（云端一键部署）
+
+通过 GitHub 云端一键部署的实例已内置自动同步任务：**每天凌晨自动检查并拉取上游最新版本**，同步后 Cloudflare 自动完成构建上线，无需手动操作。
+
+> 若仓库超过 60 天无更新，GitHub 会自动暂停定时任务，按下方手动步骤点一次即可恢复。
+
+### 手动立即更新
+
+- **GitHub 网页端**：打开自己账号下的 `nai-queue` 仓库 → 点击顶部 **Actions** → 左侧选择 **同步上游更新** → 点击 **Run workflow**，等待约 1 分钟即自动上线。
+- **本地命令行**：在新版源码根目录依次执行（无需重设密钥）：
+  ```sh
+  npm ci
+  npm run check
+  npx wrangler deploy
+  ```
+
+## 更换管理员密钥
+
+忘记密钥或怀疑泄露时，直接在原 Worker 上**覆盖更新** `ADMIN_TOKEN`（切勿先删除密钥，以免短暂退回兼容模式）：
+
+- **Cloudflare 网页端**：进入 **Settings → Variables and Secrets**，修改 `ADMIN_TOKEN` 并保存部署。
+- **命令行**：核对目标账号后执行 `npx wrangler secret put ADMIN_TOKEN`。
+
+---
+
+### 维护者参考
+
+- **本地预览**：将 `.dev.vars.example` 复制为 `.dev.vars`，填入测试用 `ADMIN_TOKEN` 后运行 `npm run dev`（切勿提交 `.dev.vars`）。
+- **发布前配置**：公开仓库前运行 `npm run prepare-release -- https://github.com/OWNER/REPO`，自动写入一键部署按钮、部署助手地址与上游自动同步配置。

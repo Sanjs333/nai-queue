@@ -8,3 +8,6 @@ coverage/
 dist/
 .DS_Store
 Thumbs.db
+.echo-snapshots/
+.preview/
+preview/
