@@ -1,5 +1,6 @@
 import { ADMIN_TOKEN_MIN_LENGTH, publicPage, VERSION } from './public';
 import { adminPage } from './admin';
+import { updateService, type UpdateEnv } from './update';
 import { digest, identify, manage, membership, newTeam, parseAvatarDataUrl, TeamError, type Team } from './team';
 import { check, createLedger, record, sample, type Ledger } from './ledger';
 
@@ -15,7 +16,7 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MEMBER_ID = /^[a-f0-9]{64}$/;
 const CONTROL_TEXT = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 type Protocol = 2 | 3;
-interface Env { QUEUE: DurableObjectNamespace; ADMIN_TOKEN?: string }
+interface Env extends UpdateEnv { QUEUE: DurableObjectNamespace; ADMIN_TOKEN?: string }
 interface Member { member_id: string; nickname: string; motto: string; number?: string; avatar_ver?: number }
 interface Input extends Partial<Member> {
     cost?: number; balance?: number; rate?: number;
@@ -141,6 +142,11 @@ export default {
             let input, route = managed ? 'managed' : '';
             if (admin) {
                 if (typeof raw.secret !== 'string' || await digest(raw.secret) !== await digest(env.ADMIN_TOKEN!)) throw new TeamError('DENIED');
+                if (raw.action === 'update_info' || raw.action === 'update_start') {
+                    if (request.headers.get('Origin') !== new URL(request.url).origin) throw new TeamError('DENIED');
+                    const { body, status } = await updateService(env, raw.action === 'update_start');
+                    return json(body, status);
+                }
                 const { action, id, note, active, mode, daily, reserve } = raw;
                 input = { action, id, note, active, mode, daily, reserve };
                 route = 'admin';

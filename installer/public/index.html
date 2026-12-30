@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>NAI Queue · 部署与更新</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%2318181b'/%3E%3Cpath d='M7 8.5h10M7 12h7M7 15.5h4.5' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='16.5' cy='15.5' r='1.5' fill='%2310b981'/%3E%3C/svg%3E">
+<style>
+:root{
+    color-scheme:light dark;--accent:var(--ink);--surface-2:var(--soft);
+    --bg:#fafafa;--surface:#fff;--soft:#f4f4f5;--border:#e4e4e7;--strong:#d4d4d8;
+    --ink:#18181b;--muted:#63636d;--inverse:#fafafa;--hover:#303034;--ok:#10b981;
+}
+@media(prefers-color-scheme:dark){
+    :root{
+        --bg:#09090b;--surface:#111113;--soft:#1c1c20;--border:#27272a;--strong:#3f3f46;
+        --ink:#f4f4f5;--muted:#a1a1aa;--inverse:#09090b;--hover:#e4e4e7;--ok:#34d399;
+    }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:620px;margin:auto;padding:20px 12px 40px}
+header,footer,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{margin-bottom:18px}
+.brand,.badge,button,.btn,nav a{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.brand{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.badge{font-size:12px;background:var(--surface);border:1px solid var(--border);border-radius:99px;color:var(--muted);padding:3px 10px;gap:6px}
+.badge::before{content:"";height:7px;width:7px;border-radius:50%;background:var(--strong)}
+.badge.ready::before{background:var(--ok)}
+a,button{color:var(--ink);text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--soft);border:1px solid var(--border);border-radius:10px;padding:3px;margin-bottom:14px}
+nav a{color:var(--muted);min-height:44px;font-weight:500;border-radius:7px;text-decoration:none}
+nav a:hover,summary:hover,footer a:hover{color:var(--ink)}
+nav a[aria-current]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #00000014}
+svg{flex-shrink:0}
+.card,details{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:12px}
+h1,h2,h3,p,ol,ul{margin:0}
+h1,h2{font-size:19px;line-height:1.4;font-weight:600;letter-spacing:-.02em}
+h3{font-size:14px;font-weight:600}
+p,ul,ol{font-size:13.5px;color:var(--muted);overflow-wrap:anywhere}
+p{margin-top:4px}
+button,.btn{min-height:44px;width:100%;padding:8px 14px;font:inherit;font-size:13.5px;font-weight:500;border:1px solid var(--strong);border-radius:7px;background:var(--surface);cursor:pointer;text-decoration:none;transition:background .15s}
+button:hover,.btn:hover{background:var(--soft)}
+button:disabled{color:var(--muted);cursor:wait}
+.primary{background:var(--ink);border-color:transparent;color:var(--inverse)}
+.primary:hover{background:var(--hover)}
+.steps{list-style:none;padding:0;counter-reset:step;display:grid;gap:14px;margin-top:16px}
+.steps li{display:grid;grid-template-columns:24px 1fr;gap:10px;counter-increment:step}
+.steps li::before{content:counter(step);display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--strong);background:var(--soft);color:var(--ink);font-size:12px;font-weight:600}
+.steps strong{font-size:14px;color:var(--ink);font-weight:600;display:block;margin-bottom:2px}
+code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1px 4px;border:1px solid var(--border);border-radius:4px;background:var(--soft);color:var(--ink);overflow-wrap:anywhere}
+details{padding:0 18px}
+summary{list-style:none;cursor:pointer;min-height:50px;padding:10px 0;font-weight:500;flex-wrap:nowrap}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:7px;height:7px;border-bottom:1.6px solid var(--muted);border-right:1.6px solid var(--muted);transform:translate(-3px,-2px) rotate(45deg);flex-shrink:0}
+details[open] summary::after{transform:translate(-3px,2px) rotate(225deg)}
+.body{border-top:1px solid var(--border);padding:10px 0 16px}
+.body .btn{margin-top:8px}
+ul{padding-left:20px;margin-top:10px}
+ul:empty{display:none}
+li+li{margin-top:4px}
+.steps li{margin-top:0}
+footer{padding:0 2px;gap:6px}
+footer a{font-size:12.5px;color:var(--muted);text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+[hidden]{display:none}
+@media(min-width:560px){
+    main{padding:36px 16px 56px}
+    header{margin-bottom:24px}
+    .card{padding:20px}
+    button,.btn{width:auto}
+    .body .btn{display:flex;width:fit-content}
+}
+.brand,h1,h2{letter-spacing:0}
+nav{border-radius:8px}
+nav a{min-height:34px;font-size:13px}
+.card,details{padding:16px 0;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:none}
+details{padding:0}
+summary{min-height:44px;font-size:13px}
+.body{border:0;padding:0 0 14px}
+button,.btn,.body .btn{display:inline-flex;width:fit-content;max-width:100%;min-height:32px;padding:5px 12px;font-size:13px;line-height:20px;border-radius:7px;gap:6px;margin-left:auto}
+.body .btn{display:flex}
+.row{gap:10px}
+.row>div{flex:1 1 180px}
+.steps .btn{display:flex;margin-top:8px}
+[hidden]{display:none!important}
+footer{justify-content:flex-end;gap:16px}
+#claim-install{padding:8px 0 0}
+@media(pointer:coarse){button,.btn,.body .btn{min-height:36px}nav a{min-height:38px}}
+</style>
+</head>
+<body>
+<main>
+    <header>
+        <div class="brand">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="6" fill="currentColor"/><path d="M7 8.5h10M7 12h7M7 15.5h4.5" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="1.5" fill="#10b981"/></svg>
+            NAI Queue
+        </div>
+        <span id="badge" class="badge" role="status">部署与更新</span>
+    </header>
+    <nav aria-label="选择操作">
+        <a href="#install" aria-current="page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M6 18a5 5 0 0 1-1-9.9 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 18M12 21V10m-4 4 4-4 4 4"/></svg>
+            首次部署
+        </a>
+        <a href="#updates">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M4.5 9a8 8 0 0 1 14-2l1.5 3M4 14l1.5 3a8 8 0 0 0 14-2"/></svg>
+            更新已有服务
+        </a>
+    </nav>
+    <section id="install-panel" aria-label="首次部署">
+        <div class="card">
+            <h1>从 GitHub 副本部署</h1>
+            <p>准备 GitHub 和 Cloudflare 账号。已有车队请<a href="#updates">更新原服务</a>。</p>
+            <ol class="steps">
+                <li><div><strong>创建仓库副本</strong>登录 GitHub，保留默认名称，点击「Create fork」。已有副本可跳过。
+                    <a class="btn primary" id="deployGit" href="https://github.com/Sanjs333/nai-queue/fork" target="_blank" rel="noopener noreferrer">创建副本 ↗</a>
+                </div></li>
+                <li><div><strong>在 Cloudflare 连接副本</strong>选择「创建应用程序 → GitHub」，只授权自己的副本。从列表选择该仓库和 <code>main</code> 分支，保留 Worker 名称 <code>nai-queue</code>，点击部署。已有同名服务时请先核对，避免覆盖。
+                    <a class="btn" id="connectGit" href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener noreferrer">打开 Workers &amp; Pages ↗</a>
+                </div></li>
+                <li><div><strong>设置管理员密码</strong>在生产环境的「设置 → 变量和机密」中添加 <code>ADMIN_TOKEN</code>，类型选「机密」。设置至少 15 个字符的独立密码并部署。请勿使用 NAI 密钥。</div></li>
+                <li><div><strong>登录管理页</strong>打开 Worker 的生产地址，确认显示「邀请制已就绪」后进入控制台。先为自己生成邀请链接。</div></li>
+            </ol>
+        </div>
+        <details>
+            <summary>找不到仓库或提示无法获取存储库内容</summary>
+            <div class="body"><p>请从上方 Workers &amp; Pages 入口连接 GitHub，在授权列表选择自己的副本。若列表为空，检查 GitHub 账号和 Cloudflare 应用可访问的仓库。使用公开仓库网址导入时可能遇到 403。</p></div>
+        </details>
+        <details id="claim-option">
+            <summary>免 GitHub 认领（试用）</summary>
+            <div class="body"><p>Cloudflare 可能拒绝创建临时账号。认领后需手动更新。</p>
+            <div id="claim-install"><p>正在加载认领表单…</p></div></div>
+        </details>
+        <details>
+            <summary>没有密码输入框，或提示「旧版兼容模式」</summary>
+            <div class="body">
+                <p>打开目标 Worker 的「设置 → 变量和机密」，在生产环境添加名为 <code>ADMIN_TOKEN</code> 的机密（Secret）。输入至少 15 个字符的独立密码，保存并重新部署。</p>
+                <a class="btn" href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener noreferrer">前往 Cloudflare 设置</a>
+            </div>
+        </details>
+    </section>
+    <section id="updates-panel" aria-label="更新已有服务">
+        <div class="card">
+            <div class="row">
+                <div>
+                    <h2 id="release">最新版本</h2>
+                    <p id="date" role="status">请在项目仓库查看版本信息。</p>
+                </div>
+                <button type="button" id="refresh" hidden>重新检查</button>
+            </div>
+            <ul id="notes" aria-label="更新日志"></ul>
+        </div>
+        <div class="card">
+            <h3>更新原有 Worker</h3>
+            <p>认领安装的服务需手动更新。请保留原 Worker、<code>QUEUE</code> 绑定及其存储。</p>
+        </div>
+        <details>
+            <summary>通过 GitHub 立即更新</summary>
+            <div class="body">
+            <ol class="steps">
+                <li><div><strong>同步自己的 GitHub 副本</strong>在自己的副本中点击「Sync fork → Update branch」。有冲突时请先保留自定义改动。已配置网页更新的管理员也可从控制台「检查更新」后点击「立即更新」。</div></li>
+                <li><div><strong>查看部署结果</strong>若 Cloudflare 已连接该仓库并启用自动部署，生产分支更新后会触发构建。在 Worker 的「部署」中确认成功，再回到管理页核对在线版本。</div></li>
+            </ol>
+            </div>
+        </details>
+        <details>
+            <summary>如何在管理页更新或开启每日同步？</summary>
+            <div class="body">
+                <p>先确认副本中的工作流名为「同步上游更新（仅快进）」。旧版可能覆盖自定义改动。开启 Actions 后，可按需配置网页更新或每日同步。两者都会同步上游 main，可能包含未发布的改动。</p>
+                <a class="btn" href="https://github.com/Sanjs333/nai-queue/blob/main/docs/Deploy.md#自动同步与网页更新可选" target="_blank" rel="noopener noreferrer">设置网页更新或每日同步 ↗</a>
+            </div>
+        </details>
+        <details>
+            <summary>通过认领方式部署的服务如何更新？</summary>
+            <div class="body">
+                <p>认领后由你的 Cloudflare 账号管理服务，需自行更新。请在电脑上下载新版源码，先核对生产环境中的 Worker 名称，按命令行指南更新同一个 Worker。重新认领会创建另一个服务。</p>
+            </div>
+        </details>
+        <details>
+            <summary>通过命令行部署的服务如何更新？</summary>
+            <div class="body">
+                <p>下载新版源码，确认账号和 Worker 名称与原服务一致，再按部署指南运行检查并重新部署。</p>
+                <a class="btn" href="https://github.com/Sanjs333/nai-queue/blob/main/docs/Deploy.md#更新已有服务" target="_blank" rel="noopener noreferrer">查看更新步骤</a>
+            </div>
+        </details>
+    </section>
+    <footer>
+        <a href="https://github.com/Sanjs333/nai-queue/blob/main/docs/Deploy.md" target="_blank" rel="noopener noreferrer">部署指南</a>
+        <a href="https://github.com/Sanjs333/nai-queue/blob/main/docs/Admin.md" target="_blank" rel="noopener noreferrer">管理员指南</a>
+        <a href="https://github.com/Sanjs333/nai-queue" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+    </footer>
+</main>
+<script>
+    const badge = document.querySelector('#badge');
+    const refresh = document.querySelector('#refresh');
+    const release = document.querySelector('#release');
+    const published = document.querySelector('#date');
+    const notes = document.querySelector('#notes');
+    function selectPage() {
+        const updating = location.hash === '#updates';
+        document.querySelector('#install-panel').hidden = updating;
+        document.querySelector('#updates-panel').hidden = !updating;
+        for (const link of document.querySelectorAll('nav a')) {
+            if (link.hash === (updating ? '#updates' : '#install')) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
+        }
+        window.scrollTo(0, 0);
+    }
+
+    async function checkVersion() {
+        refresh.disabled = true;
+        refresh.textContent = '检查中…';
+        badge.classList.remove('ready');
+        badge.textContent = '正在检查版本';
+        release.textContent = '最新版本';
+        published.textContent = '正在读取更新日志…';
+        notes.replaceChildren();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch('/api/version', {
+                signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+            });
+            if (!response.ok) throw new Error('Version endpoint unavailable');
+            const data = await response.json();
+            if (typeof data.version !== 'string' || !/^v?\d+\.\d+(?:\.\d+)?$/.test(data.version)
+                || !Array.isArray(data.notes) || !data.notes.every(note => typeof note === 'string')
+                || !/^\d{4}-\d{2}-\d{2}$/.test(data.publishedAt)) throw new Error('Invalid version metadata');
+            const version = 'v' + data.version.replace(/^v/, '').replace(/^(\d+\.\d+)\.0$/, '$1');
+            badge.textContent = '最新 ' + version;
+            badge.classList.add('ready');
+            release.textContent = '最新版本 ' + version;
+            published.textContent = '发布于 ' + data.publishedAt;
+            for (const note of data.notes) {
+                const item = document.createElement('li');
+                item.textContent = note;
+                notes.append(item);
+            }
+        } catch {
+            badge.textContent = '版本暂不可用';
+            published.textContent = '无法读取版本信息。请稍后重试，或在 GitHub 查看。';
+        } finally {
+            clearTimeout(timeout);
+            refresh.disabled = false;
+            refresh.textContent = '重新检查';
+        }
+    }
+
+    window.addEventListener('hashchange', selectPage);
+    selectPage();
+    refresh.hidden = false;
+    refresh.addEventListener('click', checkVersion);
+    checkVersion();
+</script>
+<script type="module" src="/claim.js"></script>
+</body>
+</html>

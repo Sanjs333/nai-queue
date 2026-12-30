@@ -1,22 +1,35 @@
 # 部署与更新指南
 
-[返回首页](../README.md) · [云端一键部署](#方式一云端一键部署推荐) · [命令行部署](#方式二命令行部署) · [验证部署](#验证部署结果) · [更新服务](#更新已有服务)
+[返回首页](../README.md) · [连接 GitHub 副本](#方式一连接-github-副本) · [命令行部署](#方式二命令行部署) · [验证部署](#验证部署结果) · [更新服务](#更新已有服务)
 
-每个车队只需由一位管理员部署一次，准备一个 Cloudflare 账号即可。若已有运行中的车队，请直接查看 [更新已有服务](#更新已有服务)，勿重复新建实例。
+每个车队只需一位管理员部署。已有车队请[更新原服务](#更新已有服务)。
 
-## 方式一：云端一键部署（推荐）
+## 方式一：连接 GitHub 副本
 
-手机和电脑均可操作，无需下载代码。
+准备 GitHub 和 Cloudflare 账号。可使用浏览器操作，无需安装 Node.js 或购买域名。
 
-1. 点击项目首页的 **Deploy to Cloudflare** 按钮。
-2. 登录 Cloudflare，按提示授权连接 GitHub / GitLab。
-3. 在 `ADMIN_TOKEN` 一栏填入管理员密码（至少 15 位，切勿填写 NAI 密钥），保留默认 `QUEUE` 绑定并点击部署。
-4. 若页面未出现 `ADMIN_TOKEN` 输入框，部署完成后进入 **Workers & Pages → 目标 Worker → Settings → Variables and Secrets**，新增 `ADMIN_TOKEN`（类型选 **Secret**），保存并重新部署。
-5. 打开 Worker 生产地址，确认页面显示「邀请制已就绪」。
+1. [创建 GitHub 副本](https://github.com/Sanjs333/nai-queue/fork)，保留默认名称，点击 **Create fork**。已有副本可跳过。维护者可以使用原仓库验证构建，但原仓库无法验证副本同步。
+2. 打开 [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)，选择 **创建应用程序 → GitHub**。只授权自己的副本，在列表中选中它。若列表为空，检查登录账号及 Cloudflare 的 GitHub 应用授权范围。
+3. 生产分支选择 `main`，使用仓库根目录和默认 Worker 名称 `nai-queue`，部署命令使用 `npx wrangler deploy`，保留 `QUEUE` 绑定。**如有同名服务，请先核对，避免覆盖已有车队。**
+4. 在 Worker 的 **设置 → 变量和机密 → 生产** 添加 `ADMIN_TOKEN`，类型选择 **机密**，设置至少 15 个字符的独立密码并部署。切勿填写 NAI 密钥。配置前请勿分享地址。
+5. 打开生产地址，[验证部署](#验证部署结果)后登录 `/admin`，按[管理员指南](Admin.md)创建邀请。
+
+官方部署按钮若提示无法读取仓库或解析配置，请用上面的授权列表。若构建仍失败，查看 Cloudflare 构建日志中的首条错误。请勿公开令牌、邀请链接或完整日志。
 
 > 电脑端也可下载解压源码后，双击 `web/deploy.html` 用浏览器离线生成随机密钥。
 
 ![部署助手示例](setup.png)
+
+## 免 GitHub 部署（试用）
+
+打开[部署助手](https://nai-queue-deploy.sanjkkx.workers.dev/)，展开「免 GitHub 部署」。此方式适合首次安装。已有车队请[更新原服务](#更新已有服务)。
+
+1. 阅读并同意 Cloudflare 条款，点击「生成认领链接」。浏览器在本机计算验证，请保持页面打开。
+2. 只在自己的设备打开认领链接。请在倒计时结束前完成登录和认领，最长 60 分钟。请勿转发链接或包含链接的截图。未认领的临时账号和资源将由 Cloudflare 删除。
+3. 在认领的账号中打开 **Workers & Pages → nai-queue → 设置 → 变量和机密**。添加名为 `ADMIN_TOKEN` 的机密，设置至少 15 个字符的独立密码，保存并部署。配置完成前，排队服务保持关闭。
+4. 使用 Cloudflare 显示的正式地址[验证部署](#验证部署结果)。本方式不关联 GitHub，后续按命令行步骤更新同一 Worker。
+
+若出现 403 / 1017，表示 Cloudflare 拒绝创建临时账号。请改用[连接 GitHub 副本](#方式一连接-github-副本)。
 
 ## 方式二：命令行部署
 
@@ -59,17 +72,29 @@ npx wrangler secret put ADMIN_TOKEN
 
 ## 更新已有服务
 
-更新代码不会影响原有域名、管理员密钥、成员与用量数据，**切勿删除 Durable Objects 存储或修改绑定名称**。
+登录新版管理控制台，在页尾点击「检查更新」可查看新版本和更新步骤。只有点击时才会请求公开版本信息，不发送密码、成员数据或用量。浏览器可能附带服务来源域名。也可直接访问[更新日志](https://nai-queue-deploy.sanjkkx.workers.dev/#updates)。
 
-### 自动更新（云端一键部署）
+更新前确认 Cloudflare 账号和 Worker 名称与原服务一致。**切勿删除 Durable Objects 存储或修改绑定名称**。
 
-通过 GitHub 云端一键部署的实例已内置自动同步任务：**每天凌晨自动检查并拉取上游最新版本**，同步后 Cloudflare 自动完成构建上线，无需手动操作。
+### 手动同步（无需额外令牌）
 
-> 若仓库超过 60 天无更新，GitHub 会自动暂停定时任务，按下方手动步骤点一次即可恢复。
+进入自己的 GitHub 副本，点击 **Sync fork → Update branch**。Cloudflare 需已连接副本的 `main` 且启用生产分支自动部署。有冲突时先审查差异，保留自定义改动。若更新包含工作流变更，请先审查工作流。
 
-### 手动立即更新
+新版管理页发现新版本后，点击「核对上线结果」，页面最多等待 5 分钟。仅当服务处于邀请制且线上版本达到目标版本才确认上线。同版本修改请在 Cloudflare 部署记录核对提交。超时或失败时依次检查 GitHub Actions、Cloudflare 部署记录和 `/health`。更新完成后刷新控制台。
 
-- **GitHub 网页端**：打开自己账号下的 `nai-queue` 仓库 → 点击顶部 **Actions** → 左侧选择 **同步上游更新** → 点击 **Run workflow**，等待约 1 分钟即自动上线。
+### 自动同步与网页更新（可选）
+
+**先核对工作流。** v1.0 原始发行版的「同步上游更新」会覆盖自定义源码。先手动同步，确认副本中工作流包含「仅快进同步上游 main」再启用。遇到独立提交导致的分叉或工作流变更，新版会停止同步，需手动处理。
+
+1. 在副本的 **Actions** 中启用「同步上游更新（仅快进）」，允许工作流写入仓库。可直接在 GitHub 点击 **Run workflow**，选择 `main`。每次同步会取得上游 `main` 最新提交，可能包含未发布改动。默认关闭每日同步。
+2. 如需在管理页触发同步，在 GitHub 的 **Settings → Developer settings → Personal access tokens → Fine-grained tokens** 创建有期限的令牌。只选自己的副本，授予 **Actions → Read and write**，保留默认 Metadata 读取权限。无需授予 Contents 写权限。令牌可管理所选仓库的 Actions，请勿用于存有其他敏感工作流的仓库。
+3. 在自己 Worker 的「设置 → 变量和机密 → 生产」新增两项**机密**并部署。将 `UPDATE_REPO` 设为 `自己的GitHub用户名/nai-queue`，将 `UPDATE_TOKEN` 设为令牌。请勿将令牌填入部署助手、管理员登录框或仓库。到期后更换，不再使用时撤销。
+4. 登录 `/admin`，点击「检查更新」。发现新版后，确认副本名称并点击「立即更新」。GitHub 接收请求后还需等待工作流和 Cloudflare 部署完成。首次安装旧版的用户需要先手动同步一次才能使用该功能。
+
+如需**每日自动同步**，在副本的 **Settings → Secrets and variables → Actions → Variables** 新建仓库变量 `AUTO_SYNC`，值为 `true`，并确认计划任务已启用。工作流计划每天北京时间 04:00 执行。删除变量可关闭每日同步。此方式无需 `UPDATE_TOKEN`，长期不活跃的仓库可能需要重新启用计划任务。
+
+### 命令行更新
+
 - **本地命令行**：在新版源码根目录依次执行（无需重设密钥）：
   ```sh
   npm ci
@@ -90,3 +115,5 @@ npx wrangler secret put ADMIN_TOKEN
 
 - **本地预览**：将 `.dev.vars.example` 复制为 `.dev.vars`，填入测试用 `ADMIN_TOKEN` 后运行 `npm run dev`（切勿提交 `.dev.vars`）。
 - **发布前配置**：公开仓库前运行 `npm run prepare-release -- https://github.com/OWNER/REPO`，自动写入一键部署按钮、部署助手地址与上游自动同步配置。
+
+- **维护部署助手**：仅站点维护者需要操作。在仓库根目录执行 `npm ci --prefix installer` 和 `npm --prefix installer run check`。核对 `installer/release.json` 与正式版本、日期和变更内容后，执行 `npm --prefix installer run deploy`。该命令只部署 `nai-queue-deploy`，不会更新现有车队。若修改存储迁移，发布前同步检查 `installer/worker.mjs` 的绑定和迁移。

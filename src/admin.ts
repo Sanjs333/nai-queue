@@ -1,4 +1,6 @@
-/** Standalone management console. No external resources or persistent browser state. */
+const UPDATE_SITE = 'https://nai-queue-deploy.sanjkkx.workers.dev';
+
+/** Standalone management console. Only a manual update check contacts the release site. */
 export function adminPage(): Response {
     const nonce = crypto.randomUUID();
     return new Response(`<!doctype html>
@@ -245,9 +247,19 @@ button svg{width:15px;height:15px;flex-shrink:0}
 .card-foot{display:flex;align-items:center;justify-content:space-between;gap:4px;border-top:1px solid var(--border);margin:0 -15px -4px;padding:6px 10px 2px}
 .foot-actions{display:flex;align-items:center;gap:2px}
 .empty{grid-column:1/-1;text-align:center;padding:40px 16px;color:var(--muted);border:1px dashed var(--border-strong);border-radius:var(--radius);background:var(--surface)}
-footer{margin-top:26px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);padding:0 2px}
-footer a{color:var(--muted);text-decoration:none}
-footer a:hover{color:var(--ink)}
+footer{margin-top:18px;display:flex;align-items:center;flex-wrap:wrap;gap:0 12px;font-size:12px;color:var(--muted);padding:0 2px}
+footer a,#checkUpdate{display:inline-flex;align-items:center;min-height:44px;color:var(--ink-2);text-decoration:none}
+footer a:hover,#checkUpdate:hover:not(:disabled){color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+#checkUpdate{font:inherit;font-weight:550;padding:0 4px;border:0;background:transparent;box-shadow:none}
+#checkUpdate:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#checkUpdate:disabled{color:var(--muted);cursor:wait}
+footer>a{margin-left:auto}
+#updateResult{flex:1 0 100%;min-width:0;overflow-wrap:anywhere;color:var(--ink-2)}
+#updateResult:empty{display:none}
+#updateResult a{margin-left:10px;color:var(--ok-fg);font-weight:550}
+#updateResult .update-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:6px}
+#updateResult .update-actions button{width:auto;min-height:36px;font-size:13px;padding:6px 12px}
+#updateResult ul{margin:0 0 4px;padding-left:18px;line-height:1.8}
 #status{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:12.5px;font-weight:500;box-shadow:var(--shadow-md);z-index:40;pointer-events:none;max-width:90vw}
 #status[data-error]{background:var(--red);color:#fff}
 dialog{width:min(410px,92vw);padding:20px;border-radius:16px;border:1px solid var(--border);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-md)}
@@ -432,7 +444,9 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
 
   <footer>
     <span id="version"></span>
+    <button type="button" id="checkUpdate" aria-controls="updateResult" data-i18n="Check for updates">检查更新</button>
     <a href="/help" target="_blank" rel="noopener noreferrer" data-i18n="Guide">使用帮助</a>
+    <div id="updateResult" role="status" aria-atomic="true"></div>
   </footer>
 </section>
 
@@ -671,9 +685,182 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         });
         $('matches').textContent = members.length ? visible + '/' + members.length : '';
     }
+    let currentVersion, updateRequest, deploymentTimer, targetVersion;
+    function stopDeploymentCheck() {
+        clearTimeout(deploymentTimer);
+        targetVersion = null;
+    }
+    function setVersion(version) {
+        if (version === currentVersion) return;
+        const reached = version && targetVersion && compareVersions(version, targetVersion) >= 0;
+        if (version && targetVersion && !reached) return; // Wait for the requested release.
+        stopDeploymentCheck();
+        currentVersion = version;
+        updateRequest?.abort();
+        updateRequest = null;
+        $('checkUpdate').disabled = false;
+        $('updateResult').replaceChildren();
+        if (reached) $('updateResult').textContent = t('Live version verified. Reload to use the new console.', '已确认新版上线。刷新页面即可使用新版控制台。');
+        $('version').textContent = version ? 'NAI Queue v' + version : '';
+    }
+    function versionParts(version) {
+        if (typeof version !== 'string' || !/^[0-9]{1,9}[.][0-9]{1,9}([.][0-9]{1,9})?$/.test(version)) {
+            throw new Error('Invalid version');
+        }
+        const [major, minor, patch = 0] = version.split('.').map(Number);
+        return [major, minor, patch];
+    }
+    function compareVersions(a, b) {
+        const local = versionParts(b);
+        return versionParts(a).map((part, i) => part - local[i]).find(delta => delta !== 0) || 0;
+    }
+    async function updateAction(action, signal) {
+        const response = await fetch('/admin', {
+            method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action }),
+        });
+        const data = await response.json();
+        if (signal.aborted) throw Error('Cancelled');
+        if (data.error === 'DENIED') clearSession();
+        if (!response.ok) throw Error(data.error || 'UNKNOWN');
+        return data;
+    }
+    function monitorDeployment(version, message, controller) {
+        targetVersion = version;
+        const deadline = Date.now() + 300000;
+        const verify = async () => {
+            if (updateRequest !== controller || !secret) return;
+            if (Date.now() >= deadline) {
+                stopDeploymentCheck();
+                updateRequest = null;
+                message.textContent = t('Version not confirmed after 5 minutes. Check Actions and Cloudflare deployments.', '5 分钟内未确认新版上线，请查看 Actions 和 Cloudflare 部署记录。');
+                $('checkUpdate').disabled = false;
+                return;
+            }
+            const timeout = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
+            try {
+                const response = await fetch('/health', { mode: 'same-origin', redirect: 'error', credentials: 'omit',
+                    cache: 'no-store', signal: controller.signal });
+                const live = await response.json();
+                if (updateRequest !== controller) return;
+                if (response.ok && live.ok === true && live.mode === 'managed' && compareVersions(live.version, version) >= 0) {
+                    setVersion(live.version);
+                    return;
+                }
+            } catch {
+                // A rollout can briefly interrupt the health endpoint. Retry until the deadline.
+            } finally {
+                clearTimeout(timeout);
+            }
+            if (updateRequest === controller) deploymentTimer = setTimeout(verify, Math.min(10000, Math.max(0, deadline - Date.now())));
+        };
+        verify();
+    }
+    async function updateControls(result, version, controller) {
+        const info = await updateAction('update_info', controller.signal);
+        if (updateRequest !== controller) return;
+        const message = add(result, 'div');
+        const controls = add(result, 'div', '', 'update-actions');
+        const repo = info.repo ? 'https://github.com/' + info.repo : '';
+        const actions = add(controls, 'a', info.enabled ? t('View Actions', '查看 Actions')
+            : repo ? t('Open fork', '打开副本') : t('Open GitHub', '打开 GitHub'));
+        actions.href = repo ? repo + (info.enabled ? '/actions/workflows/sync-upstream.yml' : '') : 'https://github.com/dashboard';
+        actions.target = '_blank';
+        actions.rel = 'noopener noreferrer';
+        const start = add(controls, 'button');
+        start.type = 'button';
+        start.textContent = info.enabled ? t('Update now', '立即更新') : t('Verify deployment', '核对上线结果');
+        message.textContent = info.enabled ? t('Sync main from upstream to ', '将上游 main 同步到 ') + info.repo
+            : t('For GitHub deployments, select Sync fork → Update branch in your fork, then verify here.', '通过 GitHub 部署时，在自己的副本选择 Sync fork → Update branch，再回来核对。');
+        start.onclick = async () => {
+            if (start.disabled || !secret) return;
+            if (info.enabled && !confirm(t('Sync the latest main branch, including any unreleased changes, and trigger the connected build?', '同步上游 main 最新代码并触发已关联的自动部署？其中可能包含未发布的改动。'))) return;
+            start.disabled = $('checkUpdate').disabled = true;
+            const active = updateRequest = new AbortController();
+            const timeout = setTimeout(() => active.abort(), 16000);
+            try {
+                if (info.enabled) {
+                    message.textContent = t('Requesting sync…', '正在请求同步…');
+                    if (!(await updateAction('update_start', active.signal)).accepted) throw Error('UNCONFIRMED');
+                }
+                if (updateRequest !== active) return;
+                message.textContent = info.enabled ? t('GitHub accepted the request. Waiting for deployment…', 'GitHub 已接收请求，正在等待新版上线…')
+                    : t('Checking the live version…', '正在核对线上版本…');
+                monitorDeployment(version, message, active);
+            } catch (error) {
+                if (updateRequest !== active) return;
+                const errors = {
+                    WRONG_FORK: t('Check the fork and its default branch (main).', '请确认仓库是本项目的副本，默认分支为 main。'),
+                    CHECK_WORKFLOW: t('Review the workflow and sync your fork manually first.', '同步工作流版本不符，请先核对并手动同步副本。'),
+                    CHECK_GITHUB: t('Check repository settings, Actions and token permissions.', '请检查仓库设置、Actions 状态和令牌权限。'),
+                    RATE_LIMITED: t('GitHub rate limit reached. Try later.', 'GitHub 请求受限，请稍后重试。'),
+                    GITHUB_UNAVAILABLE: t('Could not reach GitHub. Try later.', '无法连接 GitHub，请稍后重试。'),
+                };
+                message.textContent = Object.hasOwn(errors, error.message) ? errors[error.message]
+                    : t('Request unconfirmed. Check Actions before retrying.', '未能确认请求结果，请先查看 Actions 记录再重试。');
+                updateRequest = null;
+                if (Object.hasOwn(errors, error.message)) start.disabled = false;
+                $('checkUpdate').disabled = false;
+            } finally {
+                clearTimeout(timeout);
+            }
+        };
+    }
+    $('checkUpdate').onclick = async () => {
+        const button = $('checkUpdate');
+        if (!currentVersion || button.disabled) return;
+        button.disabled = true;
+        const result = $('updateResult');
+        result.textContent = t('Checking…', '正在检查…');
+        const controller = updateRequest = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch('${UPDATE_SITE}/api/version', {
+                signal: controller.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('Update check failed');
+            const release = await response.json();
+            if (controller !== updateRequest) return;
+            controller.signal.throwIfAborted();
+            const diff = compareVersions(release.version, currentVersion);
+            result.textContent = diff > 0 ? t('New version available: v', '发现新版本 v') + release.version
+                : diff < 0 ? t('Latest published version: v', '最新发布版本为 v') + release.version
+                : t('Up to date.', '已是最新版本。');
+            const link = add(result, 'a', diff > 0 ? t('How to update', '查看更新步骤') : t('Release notes', '查看更新日志'));
+            link.href = '${UPDATE_SITE}/#updates';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            if (diff > 0 && Array.isArray(release.notes)) {
+                const notes = release.notes.filter(note => typeof note === 'string' && note.trim()).slice(0, 3);
+                if (notes.length) {
+                    const list = add(result, 'ul');
+                    for (const note of notes) add(list, 'li', note.slice(0, 160));
+                }
+            }
+            if (diff > 0) {
+                try { await updateControls(result, release.version, controller); }
+                catch {
+                    if (updateRequest === controller) add(result, 'div', t('Update controls unavailable. See the guide.', '无法读取更新配置，请查看更新步骤。'));
+                }
+            }
+        } catch {
+            if (controller !== updateRequest) return;
+            result.textContent = t('Check failed. Try again later.', '检查失败，请稍后重试。');
+            const link = add(result, 'a', t('GitHub update guide', 'GitHub 更新指南'));
+            link.href = 'https://github.com/Sanjs333/nai-queue/blob/main/docs/Deploy.md#更新已有服务';
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+        } finally {
+            clearTimeout(timeout);
+            if (controller === updateRequest) {
+                updateRequest = null;
+                button.disabled = false;
+            }
+        }
+    };
     function display(data, action, fields, background) {
         $('updated').textContent = new Date().toLocaleTimeString();
-        $('version').textContent = 'NAI Queue v' + data.version;
+        if (!targetVersion) setVersion(data.version);
         $('intro').hidden = data.bound;
         showQueue(data.queue);
         const meter = $('meter');
@@ -844,7 +1031,8 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         secret = $('secret').value = $('link').value = $('note').value = $('query').value = '';
         $('subset').value = 'all';
         $('issued').close();
-        for (const id of ['members', 'filterTabs', 'current', 'previous', 'waiting', 'status', 'count', 'balance', 'rate', 'share', 'total', 'sample', 'updated', 'matches', 'queueSize', 'version', 'modeTitle', 'modeBadge']) $(id).replaceChildren();
+        setVersion(null);
+        for (const id of ['members', 'filterTabs', 'current', 'previous', 'waiting', 'status', 'count', 'balance', 'rate', 'share', 'total', 'sample', 'updated', 'matches', 'queueSize', 'modeTitle', 'modeBadge']) $(id).replaceChildren();
         $('meter').value = 0;
         $('policy').reset();
         syncModeUI('protect');
@@ -860,7 +1048,7 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
-            'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; img-src 'self'; connect-src 'self' " + UPDATE_SITE + "/api/version; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
             'Referrer-Policy': 'no-referrer',
             'X-Content-Type-Options': 'nosniff',
         },

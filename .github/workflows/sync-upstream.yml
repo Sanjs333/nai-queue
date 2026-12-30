@@ -1,4 +1,4 @@
-name: 同步上游更新
+name: 同步上游更新（仅快进）
 
 on:
   schedule:
@@ -18,13 +18,17 @@ env:
 
 jobs:
   sync:
+    if: github.event_name == 'workflow_dispatch' || vars.AUTO_SYNC == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: 检查是否需要同步
         id: check
         shell: bash
         run: |
-          if [ -z "$UPSTREAM_REPO" ]; then
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo "Only main can be updated."
+            exit 1
+          elif [ -z "$UPSTREAM_REPO" ]; then
             echo "未配置上游仓库地址，跳过同步。"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           elif [ "${UPSTREAM_REPO,,}" = "${GITHUB_REPOSITORY,,}" ]; then
@@ -38,39 +42,25 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          ref: main
 
-      - name: 同步上游代码并推送
+      - name: 仅快进同步上游 main
         if: steps.check.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          UPSTREAM_URL="https://github.com/${UPSTREAM_REPO}.git"
-          git remote add upstream "$UPSTREAM_URL"
-          BRANCH=$(git ls-remote --symref "$UPSTREAM_URL" HEAD | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')
-          BRANCH=${BRANCH:-main}
-          git fetch --depth=1 upstream "$BRANCH"
-
-          # 保留用户自定义的 Worker 名称
-          CUSTOM_NAME=$(sed -n 's/^name = "\([A-Za-z0-9_-]*\)"/\1/p' wrangler.toml | head -n 1 || true)
-
-          # 用上游最新文件覆盖工作区，保留 .github/workflows 避免权限冲突
-          git rm -rf --quiet --ignore-unmatch .
-          git checkout "upstream/$BRANCH" -- .
-          git checkout HEAD -- .github/workflows 2>/dev/null || true
-
-          if [ -n "$CUSTOM_NAME" ] && [ -f wrangler.toml ]; then
-            sed -i "0,/^name = \"[^\"]*\"/s//name = \"${CUSTOM_NAME}\"/" wrangler.toml
-          fi
-
-          git add -A
-          if git diff --cached --quiet; then
-            echo "已是最新版本，无需更新。"
+          git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" refs/heads/main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "没有待同步的提交。"
             exit 0
           fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          SHORT_SHA=$(git rev-parse --short "upstream/$BRANCH")
-          git commit -m "chore: sync upstream (${SHORT_SHA})"
-          git push
+          if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "::error::副本有独立提交。请在 GitHub 检查差异并手动合并。"
+            exit 1
+          fi
+          if ! git diff --quiet HEAD FETCH_HEAD -- .github/workflows; then
+            echo "::error::上游工作流已变更。请检查后在 GitHub 使用 Sync fork。"
+            exit 1
+          fi
+          git push origin FETCH_HEAD:refs/heads/main

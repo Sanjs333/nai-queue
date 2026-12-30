@@ -1,0 +1,17 @@
+{
+  "name": "nai-queue-deploy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check:browser": "npm run build && node browser.mjs && node trial-browser.mjs",
+    "check": "npm run build && node --test check.mjs",
+    "deploy": "npm run check && wrangler deploy --config wrangler.toml"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "hash-wasm": "4.12.0",
+    "playwright-core": "1.55.0",
+    "wrangler": "4.177.0"
+  }
+}

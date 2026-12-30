@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>NAI Queue · 授权部署测试</title>
+<!-- shared-style -->
+<style>
+form, #review {display:grid;gap:14px}
+label {display:grid;gap:5px;font-size:13px;font-weight:500;min-width:0}
+input, select {width:100%;min-width:0;font:inherit;font-weight:400;font-size:14px;color:inherit;background:var(--surface);border:1px solid var(--strong);border-radius:7px;padding:8px 10px}
+@media(pointer:coarse){input, select {font-size:16px;min-height:44px}}
+.actions {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.actions button {margin:0}
+#redirect {user-select:all}
+#status:empty {display:none}
+#status,#revoke {margin-top:14px;color:var(--ink)}
+#service {margin-top:8px;display:flex}
+</style>
+<script type="module" src="/trial.js"></script>
+</head>
+<body>
+<main>
+    <header>
+        <div class="brand">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="6" fill="currentColor"/><path d="M7 8.5h10M7 12h7M7 15.5h4.5" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="1.5" fill="#10b981"/></svg>
+            NAI Queue
+        </div>
+        <span class="badge">私有 OAuth</span>
+    </header>
+    <section class="card">
+        <h1>授权部署测试</h1>
+        <p>测试目标为 <code>nai-queue-oauth-trial</code>。</p>
+        <p>授权范围覆盖所选账户下的全部 Worker。建议使用独立测试账户。</p>
+    </section>
+    <details id="setup">
+        <summary>首次使用时如何创建私有应用？</summary>
+        <div class="body">
+            <ol class="steps">
+                <li><div>在 <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noopener noreferrer">Cloudflare OAuth clients ↗</a> 选择「Create client」，保留私有可见性。</div></li>
+                <li><div>响应类型选 <code>code</code>，授权类型选 <code>authorization_code</code>，令牌认证选 <code>none</code>（PKCE）。</div></li>
+                <li><div>将以下地址填入 Redirect URLs<br><code id="redirect"></code></div></li>
+                <li><div>保留「Workers → Edit」。要创建测试服务，请加选「Workers → Admin」，并在 Choose optional scopes 中关闭 Admin 的 Required 开关。保存后复制 Client ID，切勿填写密钥或令牌。</div></li>
+                <li><div>从 Cloudflare 账户首页复制 <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/" target="_blank" rel="noopener noreferrer">Account ID ↗</a>。完成操作后，部署助手会尝试撤销本次访问令牌。</div></li>
+            </ol>
+        </div>
+    </details>
+    <form id="start" class="card" autocomplete="off">
+        <label>账户 ID（Account ID）
+            <input id="accountId" required pattern="[a-fA-F0-9]{32}" title="32 位十六进制账户 ID" autocapitalize="off" spellcheck="false">
+        </label>
+        <label>客户端 ID（Client ID）
+            <input id="clientId" required pattern="[a-zA-Z0-9_.\-]{1,128}" autocapitalize="off" spellcheck="false">
+        </label>
+        <label>操作
+            <select id="action" aria-describedby="permission">
+                <option value="check">仅检查状态</option>
+                <option value="create">创建测试服务</option>
+                <option value="update">更新测试服务</option>
+            </select>
+        </label>
+        <p id="permission" role="status"></p>
+        <button type="submit" id="authorize" aria-describedby="permission" class="primary" disabled>前往 Cloudflare 授权 ↗</button>
+    </form>
+    <section id="review" class="card" hidden>
+        <h2 id="operation"></h2>
+        <p>目标账户 <code id="account"></code></p>
+        <p id="impact"></p>
+        <div class="actions">
+            <button id="cancel">取消</button>
+            <button id="confirm" class="primary"></button>
+        </div>
+    </section>
+    <p id="status" role="status"></p>
+    <p id="revoke" role="alert" hidden>未能确认令牌已撤销。请在 Cloudflare <a href="https://developers.cloudflare.com/fundamentals/oauth/authorizing-an-application/" target="_blank" rel="noopener noreferrer">检查并撤销应用授权 ↗</a>。</p>
+    <a id="service" class="btn" target="_blank" rel="noopener noreferrer" hidden>打开测试服务 ↗</a>
+    <footer>
+        <a href="/">返回部署助手</a>
+        <a href="https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/" target="_blank" rel="noopener noreferrer">OAuth 配置指南 ↗</a>
+    </footer>
+</main>
+</body>
+</html>

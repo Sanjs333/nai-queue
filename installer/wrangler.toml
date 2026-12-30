@@ -1,0 +1,13 @@
+name = "nai-queue-deploy"
+main = ".build/worker.mjs"
+compatibility_date = "2025-04-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[ratelimits]]
+name = "PREVIEW_LIMIT"
+namespace_id = "927304"
+simple = { limit = 20, period = 60 }

@@ -18,15 +18,24 @@
 
 仅管理员需要部署一次，普通成员直接看 [成员指南](docs/Members.md)。
 
-### 1. 一键部署到 Cloudflare
+### 1. 部署到 Cloudflare
+
+1. [在 GitHub 创建副本](https://github.com/Sanjs333/nai-queue/fork)。已有副本可跳过。
+2. 在 [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) 选择「创建应用程序 → GitHub」，授权自己的副本，从列表选择它和 `main` 分支，保留默认名称并部署。
+3. 在 Worker 的生产环境「设置 → 变量和机密」中添加机密 `ADMIN_TOKEN`，设置至少 15 个字符的独立管理员密码并部署。确认首页显示「邀请制已就绪」。
+
+[分步部署指南](docs/Deploy.md) · [更新已有服务](docs/Deploy.md#更新已有服务)
+
+<details>
+<summary>其他入口 · Cloudflare 官方部署按钮</summary>
 
 <!-- deploy:start -->
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Sanjs333/nai-queue)
 <!-- deploy:end -->
 
-点击上方按钮，登录 Cloudflare 并授权 GitHub / GitLab，在 `ADMIN_TOKEN` 一栏填入自己设定的管理员密码（至少 15 位，勿用 NAI 密钥），点击部署即可。
+若提示无法获取仓库内容或解析配置，请按上方步骤连接自己的副本。
 
-> 需要本地命令行部署、更新已有服务或排查问题，请看 [部署与更新指南](docs/Deploy.md)。电脑端也可解压源码后双击 `web/deploy.html` 离线生成密钥。
+</details>
 
 ### 2. 绑定车队
 
