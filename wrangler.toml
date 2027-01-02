@@ -3,6 +3,11 @@ main = "src/index.ts"
 tsconfig = "tsconfig.json"
 compatibility_date = "2025-01-01"
 
+[[rules]]
+type = "Data"
+globs = ["**/*.png"]
+fallthrough = true
+
 # Durable Object 绑定:Worker 通过 env.QUEUE 拿到 DO
 [[durable_objects.bindings]]
 name = "QUEUE"

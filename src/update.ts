@@ -2,10 +2,11 @@ const UPSTREAM = 'sanjs333/nai-queue';
 const WORKFLOW = 'sync-upstream.yml';
 const REPOSITORY = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_][a-z0-9_.-]{0,99}$/i;
 
-export interface UpdateEnv { UPDATE_REPO?: string; UPDATE_TOKEN?: string }
+export interface UpdateEnv { QUEUE_DEPLOYMENT?: string; UPDATE_REPO?: string; UPDATE_TOKEN?: string }
 
 /** Called only after the Worker verifies the administrator password. */
 export async function updateService(env: UpdateEnv, dispatch: boolean): Promise<{ status: number; body: object }> {
+    if (!dispatch && env.QUEUE_DEPLOYMENT) return { status: 200, body: { oauth: true } };
     const repo = env.UPDATE_REPO?.trim() || '';
     const valid = REPOSITORY.test(repo) && repo.toLowerCase() !== UPSTREAM;
     const token = env.UPDATE_TOKEN?.trim();

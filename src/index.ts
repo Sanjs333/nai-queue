@@ -1,5 +1,6 @@
 import { ADMIN_TOKEN_MIN_LENGTH, publicPage, VERSION } from './public';
 import { adminPage } from './admin';
+import logo from './logo.png';
 import { updateService, type UpdateEnv } from './update';
 import { digest, identify, manage, membership, newTeam, parseAvatarDataUrl, TeamError, type Team } from './team';
 import { check, createLedger, record, sample, type Ledger } from './ledger';
@@ -15,6 +16,9 @@ const ACTIONS = new Set(['join', 'my-turn', 'renew', 'complete', 'leave']);
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MEMBER_ID = /^[a-f0-9]{64}$/;
 const CONTROL_TEXT = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const ADMIN_REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_ALGORITHM = { name: 'HMAC', hash: 'SHA-256' } as const;
 type Protocol = 2 | 3;
 interface Env extends UpdateEnv { QUEUE: DurableObjectNamespace; ADMIN_TOKEN?: string }
 interface Member { member_id: string; nickname: string; motto: string; number?: string; avatar_ver?: number }
@@ -49,6 +53,34 @@ class QueueError extends Error {
 function validText(value: unknown, limit: number): value is string {
     return typeof value === 'string' && value.length <= limit && !CONTROL_TEXT.test(value);
 }
+function base64Url(bytes: Uint8Array): string {
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+function fromBase64Url(value: string): Uint8Array {
+    const binary = atob(value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - value.length % 4) % 4));
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+}
+async function sessionKey(secret: string, usage: ('sign' | 'verify')[]): Promise<CryptoKey> {
+    return crypto.subtle.importKey('raw', new TextEncoder().encode(secret), SESSION_ALGORITHM, false, usage);
+}
+async function issueAdminSession(secret: string, remember: boolean): Promise<string> {
+    const expiresAt = Date.now() + (remember ? ADMIN_REMEMBER_TTL_MS : ADMIN_SESSION_TTL_MS);
+    const payload = base64Url(new TextEncoder().encode(JSON.stringify({ expiresAt, nonce: base64Url(crypto.getRandomValues(new Uint8Array(18))) })));
+    const signature = new Uint8Array(await crypto.subtle.sign(SESSION_ALGORITHM, await sessionKey(secret, ['sign']), new TextEncoder().encode(payload)));
+    return payload + '.' + base64Url(signature);
+}
+async function verifyAdminSession(token: unknown, secret: string): Promise<boolean> {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return false;
+    const [payload, signature] = token.split('.');
+    try {
+        const decoded = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+        return Number.isSafeInteger(decoded?.expiresAt) && decoded.expiresAt > Date.now()
+            && typeof decoded.nonce === 'string' && await crypto.subtle.verify(
+                SESSION_ALGORITHM, await sessionKey(secret, ['verify']), fromBase64Url(signature), new TextEncoder().encode(payload));
+    } catch { return false; }
+}
 async function readBody(request: Request, maxBytes = MAX_BODY_BYTES) {
     if (request.method !== 'POST') throw new QueueError('METHOD_NOT_ALLOWED', 405);
     if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) throw new QueueError('BAD_CONTENT_TYPE', 415);
@@ -76,33 +108,29 @@ async function readBody(request: Request, maxBytes = MAX_BODY_BYTES) {
 }
 function parse(raw: Awaited<ReturnType<typeof readBody>>, managed: boolean): Input {
     if (raw.protocol !== 2 && raw.protocol !== 3) throw new QueueError('UPGRADE_REQUIRED', 426);
-    const fields = ['protocol', 'action', 'key_hash', 'task_id', 'lock_token'];
+    const isManagedJoin = raw.protocol === 3 && managed && raw.action === 'join';
     if (raw.protocol === 3) {
-        fields.push('member_id');
-        if (managed && raw.action === 'join') {
-            fields.push('cost', 'balance', 'rate');
+        if (isManagedJoin) {
+            if (raw.cost === undefined) throw new QueueError('UPGRADE_REQUIRED', 426, 3);
             const percent = (n: number) => Number.isFinite(n) && n >= 0 && n <= 100;
-            if (!percent(raw.cost) || (raw.balance !== undefined && (!percent(raw.balance) || !percent(raw.rate)))) throw new QueueError('UPGRADE_REQUIRED', 426);
+            if (!percent(raw.cost) || (raw.balance !== undefined && (!percent(raw.balance) || !percent(raw.rate)))) throw new QueueError('BAD_REQUEST', 400, 3);
         }
-        if (raw.action === 'join') fields.push('nickname', 'motto');
-        if (raw.action === 'complete') fields.push('success');
         if (typeof raw.member_id !== 'string' || !MEMBER_ID.test(raw.member_id)
-            || (raw.nickname !== undefined && !validText(raw.nickname, 24))
-            || (raw.motto !== undefined && !validText(raw.motto, 80))
-            || (raw.success !== undefined && typeof raw.success !== 'boolean')) throw new QueueError('BAD_REQUEST', 400, 3);
+            || (raw.action === 'join' && raw.nickname !== undefined && !validText(raw.nickname, 24))
+            || (raw.action === 'join' && raw.motto !== undefined && !validText(raw.motto, 80))
+            || (raw.action === 'complete' && raw.success !== undefined && typeof raw.success !== 'boolean')) throw new QueueError('BAD_REQUEST', 400, 3);
     }
-    if (Object.keys(raw).some(key => !fields.includes(key))
-        || !ACTIONS.has(raw.action) || typeof raw.key_hash !== 'string' || !/^[a-f0-9]{64}$/i.test(raw.key_hash)
+    if (!ACTIONS.has(raw.action) || typeof raw.key_hash !== 'string' || !/^[a-f0-9]{64}$/i.test(raw.key_hash)
         || typeof raw.task_id !== 'string' || !ID.test(raw.task_id)
         || (raw.lock_token !== undefined && (typeof raw.lock_token !== 'string' || !ID.test(raw.lock_token)))
         || (['renew', 'complete'].includes(raw.action) && !raw.lock_token)) throw new QueueError('BAD_REQUEST', 400, raw.protocol);
     return { protocol: raw.protocol, action: raw.action, key_hash: raw.key_hash.toLowerCase(), task_id: raw.task_id,
         ...(raw.protocol === 3 && { member_id: raw.member_id }),
-        ...(raw.cost !== undefined && { cost: raw.cost }),
-        ...(raw.balance !== undefined && { balance: raw.balance, rate: raw.rate }),
-        ...(raw.nickname !== undefined && { nickname: raw.nickname.trim() }),
-        ...(raw.motto !== undefined && { motto: raw.motto.trim() }),
-        ...(raw.success !== undefined && { success: raw.success }),
+        ...(isManagedJoin && { cost: raw.cost }),
+        ...(isManagedJoin && raw.balance !== undefined && { balance: raw.balance, rate: raw.rate }),
+        ...(raw.protocol === 3 && raw.action === 'join' && raw.nickname !== undefined && { nickname: raw.nickname.trim() }),
+        ...(raw.protocol === 3 && raw.action === 'join' && raw.motto !== undefined && { motto: raw.motto.trim() }),
+        ...(raw.protocol === 3 && raw.action === 'complete' && raw.success !== undefined && { success: raw.success }),
         ...(raw.lock_token ? { lock_token: raw.lock_token } : {}) };
 }
 function errorResponse(error: unknown, protocol: Protocol = 2): Response {
@@ -117,12 +145,20 @@ export default {
         let protocol: Protocol = 2;
         try {
             const path = new URL(request.url).pathname;
+            if (['GET', 'HEAD'].includes(request.method) && (path === '/logo.png' || path === '/favicon.ico')) {
+                return new Response(request.method === 'HEAD' ? null : logo, { headers: {
+                    'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400',
+                    'X-Content-Type-Options': 'nosniff',
+                } });
+            }
+            const adminToken = env.ADMIN_TOKEN?.trim();
             const managed = env.ADMIN_TOKEN !== undefined;
-            const invalid = managed && Array.from(env.ADMIN_TOKEN!.trim()).length < ADMIN_TOKEN_MIN_LENGTH;
+            const invalid = managed && Array.from(adminToken!).length < ADMIN_TOKEN_MIN_LENGTH;
             if (request.method === 'GET') {
                 const mode = invalid || !env.QUEUE ? 'invalid' : managed ? 'managed' : 'legacy';
-                if (path === '/health') return json({ ok: mode !== 'invalid', version: VERSION, mode,
+                if (path === '/health') return json({ ok: mode !== 'invalid', version: VERSION, mode, deployment: env.QUEUE_DEPLOYMENT,
                     protocols: mode === 'legacy' ? [2, 3] : mode === 'managed' ? [3] : [] }, mode === 'invalid' ? 503 : 200);
+                if (path === '/status') return publicPage(mode, false, { statusView: true });
                 if (path === '/' || path === '/help' || (path === '/admin' && mode !== 'managed')) {
                     return publicPage(mode, path !== '/');
                 }
@@ -141,9 +177,14 @@ export default {
             const avatarUpload = managed && !admin && raw.action === 'avatar';
             let input, route = managed ? 'managed' : '';
             if (admin) {
-                if (typeof raw.secret !== 'string' || await digest(raw.secret) !== await digest(env.ADMIN_TOKEN!)) throw new TeamError('DENIED');
+                if (request.headers.get('Origin') !== new URL(request.url).origin) throw new TeamError('DENIED');
+                if (raw.action === 'login') {
+                    if (typeof raw.secret !== 'string' || await digest(raw.secret) !== await digest(adminToken!)) throw new TeamError('DENIED');
+                    return json({ session: await issueAdminSession(adminToken!, raw.remember === true) });
+                }
+                const direct = typeof raw.secret === 'string' && await digest(raw.secret) === await digest(adminToken!);
+                if (!direct && !(await verifyAdminSession(raw.session, adminToken!))) throw new TeamError('DENIED');
                 if (raw.action === 'update_info' || raw.action === 'update_start') {
-                    if (request.headers.get('Origin') !== new URL(request.url).origin) throw new TeamError('DENIED');
                     const { body, status } = await updateService(env, raw.action === 'update_start');
                     return json(body, status);
                 }

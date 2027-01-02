@@ -7,6 +7,7 @@ export function adminPage(): Response {
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title data-i18n="NAI Queue · Console">NAI Queue · 控制台</title>
+<link rel="icon" type="image/png" sizes="512x512" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png">
 <style nonce="${nonce}">
 :root{
   color-scheme:light dark;
@@ -14,12 +15,12 @@ export function adminPage(): Response {
   --border:rgba(24,24,27,.08);--border-strong:rgba(24,24,27,.14);
   --shadow-sm:0 1px 2px rgba(0,0,0,.04),0 1px 1px rgba(0,0,0,.02);
   --shadow-md:0 10px 30px -10px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.04);
-  --ink:#111113;--ink-2:#3f3f46;--muted:#71717a;
+  --ink:#111113;--ink-2:#3f3f46;--muted:#63636d;
   --accent:#111113;--accent-fg:#fafafa;--accent-hover:#27272a;
   --ok:#10b981;--ok-bg:#e8faf2;--ok-fg:#047857;--ok-ring:rgba(16,185,129,.22);
   --warn:#f59e0b;--warn-bg:#fef6e6;--warn-fg:#a16207;
   --red:#e11d48;--red-bg:#fff1f2;--red-fg:#be123c;
-  --radius:14px;--radius-sm:9px;
+  --radius:12px;--radius-sm:8px;
 }
 @media (prefers-color-scheme:dark){
   :root{
@@ -27,7 +28,7 @@ export function adminPage(): Response {
     --border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.15);
     --shadow-sm:0 1px 0 rgba(255,255,255,.03) inset,0 1px 2px rgba(0,0,0,.35);
     --shadow-md:0 20px 50px -12px rgba(0,0,0,.7);
-    --ink:#f4f4f6;--ink-2:#d4d4d8;--muted:#8e8e98;
+    --ink:#f4f4f6;--ink-2:#d4d4d8;--muted:#9a9aa6;
     --accent:#f4f4f6;--accent-fg:#09090b;--accent-hover:#e4e4e7;
     --ok:#34d399;--ok-bg:rgba(16,185,129,.12);--ok-fg:#6ee7b7;--ok-ring:rgba(52,211,153,.28);
     --warn:#fbbf24;--warn-bg:rgba(245,158,11,.12);--warn-fg:#fcd34d;
@@ -35,6 +36,8 @@ export function adminPage(): Response {
   }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+a:focus,button:focus,summary:focus{outline:none}
+:focus-visible{outline:1.5px solid var(--border-strong);outline-offset:2px}
 html,body{margin:0;overflow-x:hidden}
 body{
   color:var(--ink);
@@ -59,7 +62,7 @@ header{
 }
 .brand-wrap{display:flex;align-items:center;gap:10px;min-width:0}
 .brand{display:inline-flex;align-items:center;gap:9px;text-decoration:none;color:var(--ink);font-weight:650;font-size:14.5px;letter-spacing:-.02em;white-space:nowrap}
-.brand svg{width:24px;height:24px;flex-shrink:0;border-radius:7px}
+.brand img{width:24px;height:24px;flex-shrink:0;border-radius:7px}
 #updated{font-size:11.5px;color:var(--muted);padding-left:10px;border-left:1px solid var(--border);white-space:nowrap}
 .row{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
 input,select,button{
@@ -95,9 +98,10 @@ button svg{width:15px;height:15px;flex-shrink:0}
 .poll-toggle:has(input:checked){background:var(--ok-bg);color:var(--ok-fg);border-color:var(--ok-ring)}
 .poll-toggle:has(input:checked) .poll-dot{background:var(--ok);box-shadow:0 0 0 3px var(--ok-ring);animation:pulse 1.8s ease-in-out infinite}
 
+#sessionRestore{max-width:356px;margin:13vh auto 0;text-align:center;color:var(--muted)}
 #login{
-  max-width:356px;margin:13vh auto 0;
-  background:var(--surface);border:1px solid var(--border);border-radius:18px;
+  max-width:368px;margin:12vh auto 0;
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;
   padding:26px 24px;box-shadow:var(--shadow-md);
 }
 #login h1{font-size:18px;font-weight:650;letter-spacing:-.02em;margin-bottom:4px}
@@ -106,6 +110,9 @@ button svg{width:15px;height:15px;flex-shrink:0}
 .pw-wrap input{width:100%;height:40px;padding-right:40px;background:var(--surface-2)}
 .pw-wrap .icon-btn{position:absolute;right:3px;top:3px;width:34px;height:34px}
 #login .primary{width:100%;height:40px;margin-top:12px;font-size:13.5px}
+#login .remember{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:12.5px;color:var(--muted);min-height:36px}
+#login .remember input{width:16px;height:16px}
+#login .login-link{display:block;width:fit-content;margin-left:auto;padding:8px 0;color:var(--muted);font-size:12.5px}
 
 #intro{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -302,7 +309,7 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
 <header>
   <div class="brand-wrap">
     <a href="/" class="brand">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="6" fill="currentColor"/><path d="M7 8.5h10M7 12h7M7 15.5h4.5" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="1.5" fill="#10b981"/></svg>
+      <img src="/logo.png" width="24" height="24" alt="">
       <span>NAI Queue</span>
     </a>
     <small id="updated"></small>
@@ -325,7 +332,8 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
   </div>
 </header>
 
-<form id="login" autocomplete="off">
+<p id="sessionRestore" role="status" data-i18n="Restoring sign-in…">正在恢复登录状态…</p>
+<form id="login" autocomplete="off" hidden>
   <h1 data-i18n="Admin Console">管理员登录</h1>
   <p class="sub" data-i18n="Enter your ADMIN_TOKEN to manage this queue.">输入部署时配置的 ADMIN_TOKEN</p>
   <div class="pw-wrap">
@@ -334,6 +342,8 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
   </div>
+  <label class="remember"><input type="checkbox" id="remember"> <span data-i18n="Stay signed in on this device for 30 days">在此设备上保持登录 30 天</span></label>
+  <a id="forgotPassword" class="login-link" target="_blank" rel="noopener noreferrer" data-i18n="Forgot administrator password?">忘记管理员密码？</a>
   <button class="primary" data-i18n="Sign in">进入控制台</button>
 </form>
 
@@ -512,7 +522,21 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         parent.append(el);
         return el;
     };
-    let secret = '', busy = false, timer, members = [], policyDirty = false, revision = 0;
+    const sessionKey = 'nai-queue.admin-session';
+    function loadSession() {
+        try { return sessionStorage.getItem(sessionKey) || localStorage.getItem(sessionKey) || ''; }
+        catch { return ''; }
+    }
+    function saveSession(token, remember) {
+        try {
+            sessionStorage.setItem(sessionKey, token);
+            if (remember) localStorage.setItem(sessionKey, token);
+            else localStorage.removeItem(sessionKey);
+            return true;
+        } catch { return false; }
+    }
+    let sessionToken = loadSession(), busy = false, timer, members = [], policyDirty = false, revision = 0;
+    $('forgotPassword').href = '${UPDATE_SITE}/trial#reset=' + encodeURIComponent(location.origin);
     function notify(message, error = false) {
         clearTimeout(timer);
         $('status').toggleAttribute('data-error', error);
@@ -717,7 +741,7 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
     async function updateAction(action, signal) {
         const response = await fetch('/admin', {
             method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
-            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action }),
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session: sessionToken, action }),
         });
         const data = await response.json();
         if (signal.aborted) throw Error('Cancelled');
@@ -729,11 +753,11 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         targetVersion = version;
         const deadline = Date.now() + 300000;
         const verify = async () => {
-            if (updateRequest !== controller || !secret) return;
+            if (updateRequest !== controller || !sessionToken) return;
             if (Date.now() >= deadline) {
                 stopDeploymentCheck();
                 updateRequest = null;
-                message.textContent = t('Version not confirmed after 5 minutes. Check Actions and Cloudflare deployments.', '5 分钟内未确认新版上线，请查看 Actions 和 Cloudflare 部署记录。');
+                message.textContent = t('Version not confirmed after 5 minutes. Check Cloudflare deployments.', '5 分钟内未确认新版上线，请查看 Cloudflare 部署记录。');
                 $('checkUpdate').disabled = false;
                 return;
             }
@@ -756,11 +780,28 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         };
         verify();
     }
-    async function updateControls(result, version, controller) {
+    async function updateControls(result, version, controller, sameVersion = false) {
         const info = await updateAction('update_info', controller.signal);
-        if (updateRequest !== controller) return;
+        if (updateRequest !== controller || (sameVersion && !info.oauth)) return;
         const message = add(result, 'div');
         const controls = add(result, 'div', '', 'update-actions');
+        if (info.oauth) {
+            message.textContent = t('Authorize the original Cloudflare account. The password and queue stay unchanged.', '使用原 Cloudflare 账户授权更新，保留管理员密码和队列。');
+            const deploy = add(controls, 'a', t('Update with Cloudflare', '通过 Cloudflare 更新'));
+            deploy.href = '${UPDATE_SITE}/trial#update=' + encodeURIComponent(location.origin);
+            deploy.target = '_blank';
+            deploy.rel = 'noopener noreferrer';
+            if (sameVersion) return;
+            const verify = add(controls, 'button', t('Verify deployment', '核对上线结果'));
+            verify.type = 'button';
+            verify.onclick = () => {
+                if (verify.disabled || !sessionToken) return;
+                verify.disabled = $('checkUpdate').disabled = true;
+                message.textContent = t('Checking the live version…', '正在核对线上版本…');
+                monitorDeployment(version, message, updateRequest = new AbortController());
+            };
+            return;
+        }
         const repo = info.repo ? 'https://github.com/' + info.repo : '';
         const actions = add(controls, 'a', info.enabled ? t('View Actions', '查看 Actions')
             : repo ? t('Open fork', '打开副本') : t('Open GitHub', '打开 GitHub'));
@@ -773,7 +814,7 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         message.textContent = info.enabled ? t('Sync main from upstream to ', '将上游 main 同步到 ') + info.repo
             : t('For GitHub deployments, select Sync fork → Update branch in your fork, then verify here.', '通过 GitHub 部署时，在自己的副本选择 Sync fork → Update branch，再回来核对。');
         start.onclick = async () => {
-            if (start.disabled || !secret) return;
+                if (start.disabled || !sessionToken) return;
             if (info.enabled && !confirm(t('Sync the latest main branch, including any unreleased changes, and trigger the connected build?', '同步上游 main 最新代码并触发已关联的自动部署？其中可能包含未发布的改动。'))) return;
             start.disabled = $('checkUpdate').disabled = true;
             const active = updateRequest = new AbortController();
@@ -837,8 +878,8 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
                     for (const note of notes) add(list, 'li', note.slice(0, 160));
                 }
             }
-            if (diff > 0) {
-                try { await updateControls(result, release.version, controller); }
+            if (diff >= 0) {
+                try { await updateControls(result, release.version, controller, diff === 0); }
                 catch {
                     if (updateRequest === controller) add(result, 'div', t('Update controls unavailable. See the guide.', '无法读取更新配置，请查看更新步骤。'));
                 }
@@ -935,9 +976,9 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         }
         try {
             const response = await fetch('/admin', { method: 'POST', redirect: 'error', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
-                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, ...fields }), signal: AbortSignal.timeout(15000) });
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session: sessionToken, action, ...fields }), signal: AbortSignal.timeout(15000) });
             const data = await response.json();
-            if (!secret || id !== revision) return;
+            if (!sessionToken || id !== revision) return;
             if (!response.ok) {
                 if (data.error === 'DENIED') clearSession();
                 if (background) stopPolling();
@@ -955,23 +996,44 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
             if (action === 'invite' && !fields.id && fields.note === $('note').value.trim()) $('note').value = '';
             notify(data.invite ? '' : t('Saved', '已更新'));
         } catch {
-            if (id !== revision || !secret) return;
+            if (id !== revision || !sessionToken) return;
             if (background) stopPolling();
             notify(t('Network error. Refresh to verify.', '网络异常，请刷新确认结果。'), true);
         } finally {
             if (!background) {
-                if (!$('login').hidden) secret = '';
                 busy = false;
                 document.body.removeAttribute('aria-busy');
             }
         }
     }
-    $('login').onsubmit = event => {
+    $('login').onsubmit = async event => {
         event.preventDefault();
         if (busy) return;
-        secret = $('secret').value;
+        const password = $('secret').value;
         $('secret').value = '';
-        request('list');
+        if (busy || !password) return;
+        busy = true;
+        try {
+            const response = await fetch('/admin', {
+                method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'login', secret: password, remember: $('remember').checked }),
+                signal: AbortSignal.timeout(15000),
+            });
+            const data = await response.json();
+            if (!response.ok || typeof data.session !== 'string') {
+                notify(data.error === 'DENIED' ? t('Invalid administrator key.', '管理员密钥不正确。')
+                    : t('Sign-in failed. Try again.', '登录失败，请重试。'), true);
+                return;
+            }
+            sessionToken = data.session;
+            const stored = saveSession(sessionToken, $('remember').checked);
+            busy = false;
+            await request('list');
+            if (!stored) notify(t('Browser storage is unavailable. Sign in again after reloading.', '浏览器无法保存登录状态，刷新后需重新登录。'), true);
+        } catch {
+            notify(t('Could not connect. Try signing in again.', '无法连接服务，请重试登录。'), true);
+        } finally { busy = false; }
     };
     $('toggleSecret').onclick = () => {
         $('secret').type = $('secret').type === 'password' ? 'text' : 'password';
@@ -1022,13 +1084,19 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
     $('autoRefresh').onchange = () => {
         if (!$('autoRefresh').checked) return stopPolling();
         polling = setInterval(() => {
-            if (secret && !document.hidden && !$('issued').open && !busy) request('list', {}, true);
+            if (sessionToken && !document.hidden && !$('issued').open && !busy) request('list', {}, true);
         }, 15000);
     };
     function clearSession() {
         revision++;
         stopPolling();
-        secret = $('secret').value = $('link').value = $('note').value = $('query').value = '';
+        sessionToken = $('secret').value = $('link').value = $('note').value = $('query').value = '';
+        try {
+            sessionStorage.removeItem(sessionKey);
+            localStorage.removeItem(sessionKey);
+        } catch {
+            notify(t('Browser storage could not be cleared. Clear site data to remove saved sign-in.', '无法清除浏览器存储，请清除此站点的数据以删除已保存的登录。'), true);
+        }
         $('subset').value = 'all';
         $('issued').close();
         setVersion(null);
@@ -1040,9 +1108,15 @@ dialog::backdrop{background:rgba(0,0,0,.48);backdrop-filter:blur(3px)}
         members = [];
         policyDirty = false;
         $('team').hidden = $('tools').hidden = true;
+        $('sessionRestore').hidden = true;
         $('login').hidden = false;
     }
-    window.addEventListener('pagehide', clearSession);
+    window.addEventListener('pagehide', stopPolling);
+    const restored = sessionToken ? request('list') : Promise.resolve();
+    restored.finally(() => {
+        $('sessionRestore').hidden = true;
+        $('login').hidden = !$('team').hidden;
+    });
 })();
 </script></body></html>`, {
         headers: {

@@ -4,6 +4,11 @@ compatibility_date = "2025-04-01"
 workers_dev = true
 preview_urls = false
 
+[vars]
+# Public PKCE identifier only. Show the homepage entry after Cloudflare publication.
+OAUTH_CLIENT_ID = "ae22a81d018257a206ae4df40c8ff839"
+OAUTH_PUBLIC = "true"
+
 [observability]
 enabled = false
 

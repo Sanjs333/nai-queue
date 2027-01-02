@@ -5,80 +5,161 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<title>NAI Queue · 授权部署测试</title>
+<title>NAI Queue · Cloudflare 授权部署</title>
+<link rel="icon" type="image/png" sizes="512x512" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png">
 <!-- shared-style -->
 <style>
-form, #review {display:grid;gap:14px}
-label {display:grid;gap:5px;font-size:13px;font-weight:500;min-width:0}
-input, select {width:100%;min-width:0;font:inherit;font-weight:400;font-size:14px;color:inherit;background:var(--surface);border:1px solid var(--strong);border-radius:7px;padding:8px 10px}
+form, #review, #credentials, #advanced, #manual {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#advanced{padding-bottom:6px}
+#target {overflow-wrap:anywhere}
+#credentials {padding:14px 16px;background:var(--soft);border-radius:10px}
+#intro{margin-bottom:12px}
+#status[data-tone=error],#passwordError,#revoke{color:#b45309}
+@media(prefers-color-scheme:dark){#status[data-tone=error],#passwordError,#revoke{color:#fbbf24}}
+#status[data-tone=success]{border-left:3px solid var(--ok);padding-left:10px}
+#passwordError:empty{display:none}
+#choices{padding:4px 0}
+@media(pointer:coarse){button,.btn{min-height:42px}}
+label {display:grid;gap:6px;font-size:13px;font-weight:550;color:var(--ink);min-width:0}
+input, select {
+  width:100%;min-width:0;font:inherit;font-weight:400;font-size:14px;color:var(--ink);
+  background:var(--surface);border:1px solid var(--strong);border-radius:8px;
+  padding:9px 12px;transition:border-color .15s,box-shadow .15s,background .15s;
+}
+input:focus, select:focus {
+  outline:none;border-color:var(--ink);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 10%,transparent);
+}
+select {
+  appearance:none;-webkit-appearance:none;
+  padding:9px 38px 9px 12px;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 12px center;
+  background-size:16px 16px;
+}
+select:hover {background-color:var(--soft)}
+@media(prefers-color-scheme:dark){
+  select {
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
 @media(pointer:coarse){input, select {font-size:16px;min-height:44px}}
+#options {background:var(--soft);border:0;box-shadow:none;margin:0;padding:0 14px;border-radius:9px}
+#options summary {min-height:42px;font-size:13px;color:var(--muted)}
+#options[open] summary {color:var(--ink)}
+#authorize {justify-self:end}
 .actions {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .actions button {margin:0}
 #redirect {user-select:all}
 #status:empty {display:none}
-#status,#revoke {margin-top:14px;color:var(--ink)}
-#service {margin-top:8px;display:flex}
+#status,#revoke {margin-top:12px;color:var(--ink)}
+#connectionActions {margin-top:8px}
+#connectionActions .btn {width:auto;margin-left:0}
 </style>
 <script type="module" src="/trial.js"></script>
 </head>
-<body>
+<body data-client="@@CLIENT@@" data-visibility="@@VISIBILITY@@">
 <main>
     <header>
         <div class="brand">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="6" fill="currentColor"/><path d="M7 8.5h10M7 12h7M7 15.5h4.5" stroke="var(--bg)" stroke-width="2" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="1.5" fill="#10b981"/></svg>
+            <img src="/logo.png" width="24" height="24" alt="">
             NAI Queue
         </div>
-        <span class="badge">私有 OAuth</span>
+        <span id="badge" class="badge">Cloudflare · v@@VERSION@@</span>
     </header>
-    <section class="card">
+    <section id="intro" class="card" hidden>
+        <h1>Cloudflare 授权部署</h1>
+        <p id="summary"></p>
+        <p id="buildNote" hidden>当前版本 v@@VERSION@@，选择「更新已有服务」可覆盖更新（同版本适用）。</p>
+        <p id="private" hidden>私有测试期间，仅应用所属账户成员可授权。</p>
+    </section>
+    <section id="legacy" class="card">
         <h1>授权部署测试</h1>
-        <p>测试目标为 <code>nai-queue-oauth-trial</code>。</p>
-        <p>授权范围覆盖所选账户下的全部 Worker。建议使用独立测试账户。</p>
+        <p>目标 Worker：<code>nai-queue-oauth-trial</code>。授权范围覆盖所选账户的 Workers，建议使用测试账户。</p>
     </section>
     <details id="setup">
-        <summary>首次使用时如何创建私有应用？</summary>
+        <summary>如何创建私有 OAuth 应用</summary>
         <div class="body">
             <ol class="steps">
-                <li><div>在 <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noopener noreferrer">Cloudflare OAuth clients ↗</a> 选择「Create client」，保留私有可见性。</div></li>
-                <li><div>响应类型选 <code>code</code>，授权类型选 <code>authorization_code</code>，令牌认证选 <code>none</code>（PKCE）。</div></li>
-                <li><div>将以下地址填入 Redirect URLs<br><code id="redirect"></code></div></li>
-                <li><div>保留「Workers → Edit」。要创建测试服务，请加选「Workers → Admin」，并在 Choose optional scopes 中关闭 Admin 的 Required 开关。保存后复制 Client ID，切勿填写密钥或令牌。</div></li>
-                <li><div>从 Cloudflare 账户首页复制 <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/" target="_blank" rel="noopener noreferrer">Account ID ↗</a>。完成操作后，部署助手会尝试撤销本次访问令牌。</div></li>
+                <li><div>前往 <a href="https://dash.cloudflare.com/?to=/:account/oauth-clients" target="_blank" rel="noopener noreferrer">Cloudflare OAuth clients ↗</a> 点击「Create client」，保持私有可见性。</div></li>
+                <li><div>Response type 选 <code>code</code>，Grant type 选 <code>authorization_code</code>，Token auth 选 <code>none</code>（PKCE）。</div></li>
+                <li><div>将此地址填入 Redirect URLs：<br><code id="redirect"></code></div></li>
+                <li><div>权限保留「Workers → Edit」；如需新建服务，额外勾选「Workers → Admin」并在 Optional scopes 中取消其 Required 开关。保存后仅复制 Client ID。</div></li>
+                <li><div>在账户首页复制 <a href="https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/" target="_blank" rel="noopener noreferrer">Account ID ↗</a>。操作完成后将自动请求撤销本次令牌。</div></li>
             </ol>
         </div>
     </details>
     <form id="start" class="card" autocomplete="off">
+        <div id="manual">
         <label>账户 ID（Account ID）
             <input id="accountId" required pattern="[a-fA-F0-9]{32}" title="32 位十六进制账户 ID" autocapitalize="off" spellcheck="false">
         </label>
         <label>客户端 ID（Client ID）
             <input id="clientId" required pattern="[a-zA-Z0-9_.\-]{1,128}" autocapitalize="off" spellcheck="false">
         </label>
-        <label>操作
+        </div>
+        <label>执行操作
             <select id="action" aria-describedby="permission">
                 <option value="check">仅检查状态</option>
                 <option value="create">创建测试服务</option>
                 <option value="update">更新测试服务</option>
+                <option value="reset">重设管理员密码</option>
             </select>
         </label>
+        <label id="choices" hidden>目标账户<select id="accounts"></select></label>
+        <details id="options" hidden>
+            <summary>手动指定 Cloudflare 账户</summary>
+            <div id="advanced"></div>
+        </details>
+        <p id="target" hidden></p>
         <p id="permission" role="status"></p>
         <button type="submit" id="authorize" aria-describedby="permission" class="primary" disabled>前往 Cloudflare 授权 ↗</button>
     </form>
-    <section id="review" class="card" hidden>
+    <form id="review" class="card" hidden>
         <h2 id="operation"></h2>
-        <p>目标账户 <code id="account"></code></p>
+        <p>目标账户：<code id="account"></code></p>
         <p id="impact"></p>
-        <div class="actions">
-            <button id="cancel">取消</button>
-            <button id="confirm" class="primary"></button>
+        <div id="credentials" hidden>
+            <label>管理员密码
+                <input type="password" id="password" autocomplete="new-password" maxlength="256" aria-describedby="hint passwordError">
+            </label>
+            <label>确认密码
+                <input type="password" id="repeat" autocomplete="new-password" maxlength="256" aria-describedby="passwordError">
+            </label>
+            <p id="hint">至少 15 位独立密码（首尾不含空格，勿填 Cloudflare 密码或 NAI 密钥）。密码通过 HTTPS 直写 Worker 机密，本助手不留存。</p>
+            <p id="passwordError" role="alert"></p>
         </div>
-    </section>
+        <div id="subdomainSetup" hidden>
+            <label>workers.dev 子域名前缀
+                <input id="newSubdomain" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="1" maxlength="63" pattern="[a-z0-9]([a-z0-9\x2d]{0,61}[a-z0-9])?" aria-describedby="subdomainHint">
+            </label>
+            <p id="subdomainHint">仅新账户需注册，供账户内 Worker 共用（支持小写字母、数字与连字符，首尾为字母或数字）。已有子域名会自动沿用。</p>
+        </div>
+        <div class="actions">
+            <button type="button" id="cancel">取消</button>
+            <button type="submit" id="confirm" class="primary"></button>
+        </div>
+    </form>
     <p id="status" role="status"></p>
-    <p id="revoke" role="alert" hidden>未能确认令牌已撤销。请在 Cloudflare <a href="https://developers.cloudflare.com/fundamentals/oauth/authorizing-an-application/" target="_blank" rel="noopener noreferrer">检查并撤销应用授权 ↗</a>。</p>
-    <a id="service" class="btn" target="_blank" rel="noopener noreferrer" hidden>打开测试服务 ↗</a>
+    <p id="revoke" role="alert" hidden>未能确认令牌已撤销，请前往 Cloudflare <a href="https://developers.cloudflare.com/fundamentals/oauth/authorizing-an-application/" target="_blank" rel="noopener noreferrer">手动撤销应用授权 ↗</a>。</p>
+    <p id="workers" hidden><a href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener noreferrer">打开 Workers &amp; Pages ↗</a></p>
+    <p id="connectionHint" hidden>首次启用域名需等待生效，页面将自动检测 HTTPS 连通性。</p>
+    <div id="connectionActions" class="actions">
+        <button type="button" id="retryLive" hidden>重新检查连接</button>
+        <a id="service" class="btn" target="_blank" rel="noopener noreferrer" hidden>打开服务 ↗</a>
+    </div>
+    <details id="faq" hidden>
+        <summary>使用说明与权限说明</summary>
+        <div class="body">
+            <p><strong>首次部署：</strong>授权 Workers Admin 权限，设置管理员密码并确认部署。上线后登录控制台，先为自己生成首条邀请链接。</p>
+            <p><strong>检查与更新：</strong>选择原账户并仅授权 Workers Edit 权限即可。若上线后 HTTPS 检测未通过，可点击「重新检查连接」。</p>
+            <p><strong>账户与安全：</strong>授权页仅勾选目标账户即可；如需手动指定，可从 <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare 控制台 ↗</a> 复制 Account ID。每次操作结束后，助手均会自动请求撤销本次访问令牌。</p>
+        </div>
+    </details>
     <footer>
-        <a href="/">返回部署助手</a>
-        <a href="https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/" target="_blank" rel="noopener noreferrer">OAuth 配置指南 ↗</a>
+        <a href="/#updates">更新说明</a>
+        <a id="guide" href="https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/" target="_blank" rel="noopener noreferrer">OAuth 配置指南 ↗</a>
     </footer>
 </main>
 </body>

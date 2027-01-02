@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import site from './.build/worker.mjs';
@@ -16,90 +15,23 @@ test('Public version, reachable UI, isolated provisioning endpoints', async () =
     assert.equal(response.headers.get('access-control-allow-origin'), '*');
     assert.deepEqual(await response.json(), JSON.parse(await readFile('release.json', 'utf8')));
     const html = await (await get('/')).text();
-    for (const source of ['/claim.js','/navigation.js','claim-install']) assert.ok(html.includes(source), source);
-    assert.equal((await get('/api/claim')).status, 405);
-    assert.equal((await post('challenge', {accepted:false})).status, 400);
-    assert.equal((await post('challenge', {accepted:true}, 'https://other.example')).status, 403);
-    assert.equal((await post('claim', {accepted:true})).status, 400);
-    assert.equal((await post('challenge', {accepted:true}, origin, {PREVIEW_LIMIT:{limit:async()=>({success:false})}})).status,429);
+    for (const source of ['/navigation.js','/trial#install','github-option']) assert.ok(html.includes(source), source);
+    for (const source of ['/claim.js','claim-install','claim-option']) assert.equal(html.includes(source), false, source);
+    assert.equal((await get('/api/deploy')).status, 405);
+    for (const path of ['/claim.js', '/compute.js', '/api/challenge', '/api/claim']) {
+        assert.equal((await get(path)).status, 404);
+    }
+    assert.equal((await post('deploy', {accepted:false})).status, 400);
+    assert.equal((await post('deploy', {accepted:true}, 'https://other.example')).status, 403);
+    assert.equal((await post('deploy', {accepted:true}, origin, {PREVIEW_LIMIT:{limit:async()=>({success:false})}})).status, 429);
 });
 
-test('Worker uses manual redirects and rejects a redirected challenge without exposing its location', async t => {
-    const mock = t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://example.com/redirect', 307));
-    const response = await post('challenge', { accepted: true });
-    assert.equal(mock.mock.callCount(), 1);
-    assert.equal(mock.mock.calls[0].arguments[1].redirect, 'manual');
-    assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), {error:'UPSTREAM', stage:'challenge', httpStatus:307, code:null});
-});
-
-test('Browser solver agrees with Node on a tiny fixture and rejects invalid limits', async () => {
-    const messages = [];
-    const self = {postMessage: m => messages.push(m)};
-    new Function('self', await (await get('/compute.js')).text())(self);
-    const bytes = Buffer.alloc(32, 255);
-    const seed = bytes.toString('base64url');
-    await self.onmessage({data:{seed,k:2,g:3}});
-    const sha = x => createHash('sha256').update(x).digest();
-    const a = sha(bytes), b = sha(sha(sha(a))), c = sha(sha(sha(b)));
-    assert.equal(messages.at(-1).checkpoints, Buffer.concat([a,b,c]).toString('base64'));
-    await self.onmessage({data:{seed,k:8000,g:8001}});
-    assert.equal(messages.at(-1).error, true);
-});
-
-test('Mock Cloudflare accepts only the fixed Worker, with a closed queue until configured', async t => {
-    const deadline = new Date(Date.now()+100000).toISOString();
-    const claim = {url:'https://dash.cloudflare.com/claim-preview?claimToken=example',expiresAt:deadline};
-    const account = {id:'a'.repeat(32),apiToken:'fixture-only',expiresAt:deadline};
-    const ok = result => Response.json({success:true,result});
-    let form;
-    t.mock.method(globalThis, 'fetch', async (url, opts) => {
-        assert.equal(opts.redirect, 'manual');
-        if (url.endsWith('/challenge')) return ok({seed:'a'.repeat(43), challengeToken:'demo', k:2, g:3});
-        if (url.endsWith('/previews')) {
-            assert.equal(JSON.parse(opts.body).acceptTermsOfService, 'yes');
-            return ok({account,claim});
-        }
-        assert.equal(opts.headers.Authorization,'Bearer '+account.apiToken);
-        if (url.endsWith('/scripts/nai-queue')) {form = opts.body;return ok({});}
-        if (url.endsWith('/subdomain')) return ok({subdomain:'example'});
-        throw Error('Unexpected call');
-    });
-    assert.equal((await post('challenge',{accepted:true})).status,200);
-    const body = {accepted:true,challengeToken:'demo',checkpoints:Buffer.alloc(96).toString('base64')};
-    const response = await post('claim',body);
-    assert.deepEqual(await response.json(),{claimUrl:claim.url,expiresAt:deadline,serviceUrl:'https://nai-queue.example.workers.dev'});
-    assert.equal(response.headers.get('cache-control'),'no-store');
-    const config = JSON.parse(await form.get('metadata').text());
-    assert.deepEqual(config.migrations.steps[0].new_sqlite_classes,['QueueDO']);
-    assert.equal(config.bindings[0].name,'QUEUE');
-    const entry = await form.get(config.main_module).text();
-    const worker = await import('data:text/javascript;base64,'+Buffer.from(entry).toString('base64'));
-    assert.equal(typeof worker.QueueDO,'function');
-    const health = async config => (await worker.default.fetch(new Request(origin+'/health'),config)).json();
-    assert.equal((await health({QUEUE:{}})).mode,'invalid');
-    assert.equal((await health({QUEUE:{},ADMIN_TOKEN:'test-password-only'})).mode,'managed');
-    claim.url = 'https://example.com/claim-preview?claimToken=foo';
-    assert.equal((await post('claim',body)).status,502);
-});
-
-test('A missing preview address never discards a successful upload, and upload failures stay private', async t => {
-    const expiresAt = new Date(Date.now()+60000).toISOString();
-    const claim = {url:'https://dash.cloudflare.com/claim-preview?claimToken=example',expiresAt};
-    const account = {id:'a'.repeat(32),apiToken:'fixture-only',expiresAt};
-    const body = {accepted:true,challengeToken:'demo',checkpoints:Buffer.alloc(96).toString('base64')};
-    const ok = result => Response.json({success:true,result});
-    let upload = () => ok({});
-    t.mock.method(globalThis,'fetch',async url => {
-        if (url.endsWith('/previews')) return ok({account,claim});
-        if (url.endsWith('/scripts/nai-queue')) return upload();
-        return new Response(null,{status:403});
-    });
-    assert.deepEqual(await (await post('claim',body)).json(),{claimUrl:claim.url,expiresAt});
-    upload = () => { throw new DOMException('fixture-only','TimeoutError'); };
-    assert.deepEqual(await (await post('claim',body)).json(),{error:'TIMEOUT',stage:'upload'});
-    upload = () => Response.json({success:false,errors:[{code:10021,message:account.apiToken}]},{status:400});
-    assert.deepEqual(await (await post('claim',body)).json(),{error:'UPSTREAM',stage:'upload',httpStatus:400,code:10021});
+test('A missing rate limit binding fails before authorization or upload', async t => {
+    const network = t.mock.method(globalThis,'fetch',async()=>{throw Error('Unexpected network');});
+    const response = await post('deploy',{},origin,{});
+    assert.equal(response.status,503);
+    assert.deepEqual(await response.json(),{error:'CONFIGURATION'});
+    assert.equal(network.mock.callCount(),0);
 });
 
 test('OAuth trial checks the fixed target, preserves bindings and revokes temporary access', async t => {
@@ -189,7 +121,7 @@ test('OAuth trial checks the fixed target, preserves bindings and revokes tempor
 
 test('Updates require a local administrator and a direct fork, and never return the Actions token', async t => {
     const { build } = await import('esbuild');
-    const bundle = await build({ entryPoints:['../src/index.ts'], bundle:true, format:'esm', write:false });
+    const bundle = await build({ entryPoints:['../src/index.ts'], loader:{'.png':'binary'}, bundle:true, format:'esm', write:false });
     const { default: queue } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
     const settings = { QUEUE:{}, ADMIN_TOKEN:'demo-password-for-admin', UPDATE_REPO:'demo/nai-queue', UPDATE_TOKEN:'demo-github-only' };
     const invoke = async (action, secret=settings.ADMIN_TOKEN, from=origin) => {
@@ -237,4 +169,330 @@ test('Updates require a local administrator and a direct fork, and never return 
     assert.deepEqual(await invoke('update_start'),[409,{error:'CHECK_GITHUB'}]);
     status=502;
     assert.deepEqual(await invoke('update_start'),[502,{error:'UNCONFIRMED'}]);
+});
+
+test('Guided install binds the secret on creation only, validates the target and preserves the queue on update', async t => {
+    const id = 'a'.repeat(32);
+    const account = { id, name: 'Example' };
+    const base = { accepted: true, clientId: 'demo', accountId: '', code: 'fixture', verifier: 'v'.repeat(43) };
+    const password = 'fixture-password-only';
+    const serviceUrl = 'https://nai-queue.demo.workers.dev';
+    const bindings = { ...env, OAUTH_CLIENT_ID: 'demo' };
+    const invoke = async (action, extra) => {
+        const res = await post('deploy', { ...base, action, ...extra }, origin, bindings);
+        const data = await res.json();
+        assert.doesNotMatch(JSON.stringify(data), /fixture-password|fixture-token/);
+        return data;
+    };
+    const ok = result => Response.json({ success: true, result });
+    const target = 'https://api.cloudflare.com/client/v4/accounts/' + id + '/workers';
+    const script = target + '/scripts/nai-queue';
+    let list = [account], settings, metadata, grants = 0, revoked = 0, uploads = 0, routes = 0;
+    let scope = 'workers-scripts.edit workers-scripts.admin';
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        assert.equal(init.redirect, 'manual');
+        if (url.endsWith('/oauth2/token')) {
+            grants++;
+            return Response.json({ access_token: 'fixture-token', scope });
+        }
+        if (url.endsWith('/oauth2/revoke')) {
+            revoked++;
+            return new Response(null, { status: 200 });
+        }
+        assert.equal(init.headers.Authorization, 'Bearer fixture-token');
+        if (url.endsWith('/accounts?per_page=50')) return ok(list);
+        if (url === target + '/subdomain') return ok({ subdomain: 'demo' });
+        if (url === script + '/settings') return settings ? ok(settings)
+            : Response.json({ success: false, errors: [{ code: 10007 }] }, { status: 404 });
+        if (url === script + '/subdomain') {
+            routes++;
+            return ok({ enabled: true });
+        }
+        assert.equal(url, script);
+        assert.equal(init.method, 'PUT');
+        uploads++;
+        metadata = JSON.parse(await init.body.get('metadata').text());
+        const source = await init.body.get('queue.mjs').text();
+        assert.ok(!source.includes(password));
+        const { default: queue } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+        const env = { QUEUE: {}, ADMIN_TOKEN: password, QUEUE_DEPLOYMENT: metadata.bindings[1].text };
+        const logo = await queue.fetch(new Request(serviceUrl + '/logo.png'), env);
+        assert.equal(logo.status, 200);
+        assert.deepEqual(Buffer.from(await logo.arrayBuffer()), await readFile('../src/logo.png'));
+        const health = await (await queue.fetch(new Request(serviceUrl + '/health'), env)).json();
+        assert.equal(health.mode, 'managed');
+        assert.equal(health.deployment, env.QUEUE_DEPLOYMENT);
+        const info = await queue.fetch(new Request(serviceUrl + '/admin', { method: 'POST',
+            headers: { Origin: serviceUrl, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'update_info', secret: password }),
+        }), env);
+        assert.deepEqual(await info.json(), { oauth: true });
+        return ok({});
+    });
+    assert.equal((await invoke('create', { password: '短'.repeat(14) })).error, 'PASSWORD');
+    assert.equal((await invoke('update', { password })).error, 'INVALID');
+    assert.equal((await invoke('check', { clientId: 'other' })).error, 'CLIENT');
+    assert.equal(grants, 0);
+    list = [account, { id: 'b'.repeat(32), name: 'Second' }];
+    assert.deepEqual(await invoke('create', { password }), { error: 'CHOOSE_ACCOUNT', accounts: list });
+    list = [];
+    assert.equal((await invoke('create', { password })).error, 'ACCOUNTS');
+    assert.equal(uploads, 0);
+    const created = await invoke('create', { password, accountId: id });
+    assert.equal(created.status, 'created');
+    assert.equal(created.serviceUrl, serviceUrl);
+    assert.equal(metadata.bindings[1].text, created.deployment);
+    assert.deepEqual(metadata.bindings[2], { type: 'secret_text', name: 'ADMIN_TOKEN', text: password });
+    assert.deepEqual(metadata.migrations.steps, [{ new_sqlite_classes: ['QueueDO'] }]);
+    settings = { tags: metadata.tags, bindings: metadata.bindings };
+    list = [account];
+    assert.equal((await invoke('create', { password })).error, 'OCCUPIED');
+    scope = 'workers-scripts.edit';
+    assert.equal((await invoke('update', { expectedUrl: 'https://nai-queue.other.workers.dev' })).error, 'WRONG_ACCOUNT');
+    settings.tags = ['unrelated'];
+    assert.equal((await invoke('update')).error, 'OCCUPIED');
+    settings.tags = metadata.tags;
+    settings.bindings.push({ name: 'OTHER' });
+    assert.equal((await invoke('update')).error, 'OCCUPIED');
+    settings.bindings.pop();
+    assert.deepEqual(await invoke('check'), { status: 'ready', serviceUrl, deployment: created.deployment });
+    assert.equal(uploads, 1);
+    const updated = await invoke('update', { expectedUrl: serviceUrl });
+    assert.equal(updated.status, 'updated');
+    assert.notEqual(updated.deployment, created.deployment);
+    assert.equal(metadata.migrations, undefined);
+    assert.deepEqual(metadata.keep_bindings, ['secret_text']);
+    assert.equal(metadata.bindings.length, 2);
+    assert.equal(uploads, 2);
+    assert.equal(routes, 1);
+    const reset = await invoke('reset', { password: 'new-fixture-password', expectedUrl: serviceUrl });
+    assert.equal(reset.status, 'reset');
+    assert.equal(metadata.migrations, undefined);
+    assert.deepEqual(metadata.keep_bindings, ['secret_text']);
+    assert.deepEqual(metadata.bindings[2], { type:'secret_text', name:'ADMIN_TOKEN', text:'new-fixture-password' });
+    assert.equal(metadata.bindings[0].name, 'QUEUE');
+    assert.equal(uploads, 3);
+    assert.equal(routes, 1);
+    assert.equal(grants, revoked);
+});
+
+test('The public logo is a PNG, guided entries stay off until enabled', async () => {
+    const logo = await get('/logo.png');
+    assert.equal(logo.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await logo.arrayBuffer()), await readFile('../src/logo.png'));
+    for (const enabled of [true, false]) {
+        const response = await site.fetch(new Request(origin), { OAUTH_CLIENT_ID: 'demo', OAUTH_PUBLIC: String(enabled) });
+        assert.ok((await response.text()).includes('data-oauth="' + (enabled ? 'public' : 'private') + '"'));
+    }
+});
+
+
+test('Admin sessions expire and changing the administrator password invalidates them', async t => {
+    const { build } = await import('esbuild');
+    const bundle = await build({entryPoints:['../src/index.ts'],loader:{'.png':'binary'},bundle:true,format:'esm',write:false});
+    const {default:queue} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+    const settings={ADMIN_TOKEN:'fixture-admin-password',QUEUE:{},QUEUE_DEPLOYMENT:crypto.randomUUID()};
+    const invoke=async fields=>queue.fetch(new Request(origin+'/admin',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(fields)}),settings);
+    const page=await (await queue.fetch(new Request(origin+'/admin'),settings)).text();
+    assert.ok(page.includes('id="forgotPassword"'));
+    assert.ok(page.includes('id="remember"'));
+    const login=await invoke({action:'login',secret:settings.ADMIN_TOKEN});
+    assert.equal(login.status,200);
+    const {session}=await login.json();
+    assert.equal(typeof session,'string');
+    assert.ok(!session.includes(settings.ADMIN_TOKEN));
+    assert.equal((await invoke({action:'update_info',session})).status,200);
+    settings.ADMIN_TOKEN='replacement-fixture-password';
+    assert.equal((await invoke({action:'update_info',session})).status,403);
+    settings.ADMIN_TOKEN='fixture-admin-password';
+    const now=Date.now();
+    t.mock.method(Date,'now',()=>now+9*60*60*1000);
+    assert.equal((await invoke({action:'update_info',session})).status,403);
+});
+
+
+test('Queue pages serve the shared logo locally without accessing queue storage', async () => {
+    const { build } = await import('esbuild');
+    const bundle = await build({entryPoints:['../src/index.ts'],loader:{'.png':'binary'},bundle:true,format:'esm',write:false});
+    const {default:queue} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+    const expected = await readFile('../src/logo.png');
+    const storage = {get(){throw Error('Unexpected storage access');},idFromName(){throw Error('Unexpected storage access');}};
+    for (const settings of [{},{QUEUE:storage},{QUEUE:storage,ADMIN_TOKEN:'fixture-admin-password'}]) {
+        for (const path of ['/logo.png','/favicon.ico']) {
+            const response = await queue.fetch(new Request(origin+path),settings);
+            assert.equal(response.status,200);
+            assert.equal(response.headers.get('content-type'),'image/png');
+            assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+            assert.deepEqual(Buffer.from(await response.arrayBuffer()),expected);
+            const head = await queue.fetch(new Request(origin+path,{method:'HEAD'}),settings);
+            assert.equal(head.status,200);
+            assert.equal(await head.text(),'');
+        }
+        for (const path of ['/','/help','/status','/admin']) {
+            const response = await queue.fetch(new Request(origin+path),settings);
+            assert.match(response.headers.get('content-security-policy'),/img-src 'self'/);
+            const html = await response.text();
+            assert.match(html,/<link rel="icon"[^>]+href="\/logo.png"/);
+            assert.match(html,/<link rel="apple-touch-icon" href="\/logo.png"/);
+            assert.match(html,/<img src="\/logo.png" width="24" height="24" alt="">/);
+            assert.doesNotMatch(html,/<img[^>]+https:/);
+        }
+    }
+});
+
+
+test('First deployment registers only a missing workers.dev address with explicit confirmation', async t => {
+    const id='a'.repeat(32);
+    const target='https://api.cloudflare.com/client/v4/accounts/'+id+'/workers';
+    const base={accepted:true,clientId:'demo',accountId:id,code:'fixture',verifier:'v'.repeat(43),action:'create',password:'fixture-password-only',newSubdomain:'fixture-prefix'};
+    const bindings={...env,OAUTH_CLIENT_ID:'demo'};
+    let address, writes=0, uploads=0, grants=0, revoked=0, reads=0, scriptReads=0;
+    let failure, existingWorker=false, race=false, readFailure;
+    const ok=result=>Response.json({success:true,result});
+    const missing=()=>Response.json({success:false,errors:[{code:10007}]},{status:404});
+    t.mock.method(globalThis,'fetch',async(url,init)=>{
+        if(url.endsWith('/oauth2/token')){grants++;return Response.json({access_token:'fixture-token',scope:base.action==='create'?'workers-scripts.edit workers-scripts.admin':'workers-scripts.edit'});}
+        if(url.endsWith('/oauth2/revoke')){revoked++;return new Response(null,{status:200});}
+        assert.equal(init.headers.Authorization,'Bearer fixture-token');
+        if(url===target+'/subdomain'){
+            if(init.method==='GET'){
+                reads++;
+                if(readFailure)return Response.json({success:false,errors:[{code:readFailure.code}]},{status:readFailure.status});
+                if(race&&reads===2)address='concurrent-prefix';
+                return address?ok({subdomain:address}):missing();
+            }
+            assert.equal(init.method,'PUT');
+            writes++;
+            assert.deepEqual(JSON.parse(init.body),{subdomain:'fixture-prefix'});
+            if(failure)return Response.json({success:false,errors:[{code:failure.code}]},{status:failure.status});
+            address='fixture-prefix';
+            return ok({subdomain:address});
+        }
+        if(url===target+'/scripts/nai-queue/settings'){
+            scriptReads++;
+            return existingWorker?ok({tags:[],bindings:[]}):missing();
+        }
+        if(url===target+'/scripts/nai-queue'){
+            assert.equal(init.method,'PUT');uploads++;return ok({});
+        }
+        if(url===target+'/scripts/nai-queue/subdomain')return ok({enabled:true});
+        throw Error('Unexpected request '+url);
+    });
+    const invoke=async extra=>{
+        const response=await post('deploy',{...base,...extra},origin,bindings);
+        const data=await response.json();
+        assert.doesNotMatch(JSON.stringify(data),/fixture-token|fixture-password-only/);
+        return data;
+    };
+    for(const invalid of ['', '-abc','abc-','ABC','a.b','https://example','a'.repeat(64)]){
+        assert.equal((await invoke({newSubdomain:invalid})).error,'SUBDOMAIN_INVALID');
+    }
+    assert.equal(grants,0);
+    assert.equal((await invoke({newSubdomain:undefined})).error,'SUBDOMAIN_REQUIRED');
+    assert.equal(writes,0);assert.equal(uploads,0);
+    base.action='update';delete base.password;delete base.newSubdomain;
+    assert.equal((await invoke()).error,'SUBDOMAIN_REQUIRED');
+    assert.equal((await invoke({newSubdomain:'fixture-prefix'})).error,'SUBDOMAIN_INVALID');
+    base.action='reset';base.password='fixture-password-only';
+    assert.equal((await invoke()).error,'SUBDOMAIN_REQUIRED');
+    assert.equal(writes,0);assert.equal(uploads,0);
+    base.action='create';base.newSubdomain='fixture-prefix';
+    for(const status of [403,500]){
+        readFailure={status,code:10000};
+        assert.equal((await invoke()).error,'ACCOUNT');
+        assert.equal(writes,0);assert.equal(uploads,0);
+    }
+    readFailure=undefined;existingWorker=true;
+    assert.equal((await invoke()).error,'OCCUPIED');
+    assert.equal(writes,0);assert.equal(uploads,0);
+    existingWorker=false;
+    failure={status:400,code:10031};
+    assert.equal((await invoke()).error,'SUBDOMAIN_TAKEN');
+    failure={status:403,code:10000};
+    assert.equal((await invoke()).error,'SUBDOMAIN_DENIED');
+    failure={status:500,code:12345};
+    assert.equal((await invoke()).error,'SUBDOMAIN');
+    assert.equal(uploads,0);failure=undefined;
+    const previousWrites=writes;
+    address='existing-prefix';
+    let result=await invoke();
+    assert.equal(result.status,'created');
+    assert.equal(result.serviceUrl,'https://nai-queue.existing-prefix.workers.dev');
+    assert.equal(writes,previousWrites);
+    address=undefined;race=true;reads=0;
+    result=await invoke();
+    assert.equal(result.status,'created');
+    assert.equal(result.serviceUrl,'https://nai-queue.concurrent-prefix.workers.dev');
+    assert.equal(writes,previousWrites);
+    race=false;address=undefined;
+    result=await invoke();
+    assert.equal(result.status,'created');
+    assert.equal(result.serviceUrl,'https://nai-queue.fixture-prefix.workers.dev');
+    assert.equal(writes,previousWrites+1);
+    assert.equal(uploads,3);
+    assert.ok(scriptReads>0);
+    assert.equal(grants,revoked);
+});
+
+
+test('Human-readable service status preserves the JSON health API without reading queue data', async function humanStatusCheck() {
+    const { build } = await import('esbuild');
+    const bundle = await build({ entryPoints: ['../src/index.ts'], loader: { '.png': 'binary' }, bundle: true, format: 'esm', write: false });
+    const { default: queue } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+    const storage = { get() { throw Error('Unexpected storage access'); }, idFromName() { throw Error('Unexpected storage access'); } };
+    for (const [settings, mode, configured] of [
+        [{}, 'invalid', false],
+        [{ QUEUE: storage }, 'legacy', true],
+        [{ QUEUE: storage, ADMIN_TOKEN: 'fixture-admin-password' }, 'managed', true],
+        [{ QUEUE: storage, ADMIN_TOKEN: 'short' }, 'invalid', false],
+    ]) {
+        const response = await queue.fetch(new Request(origin + '/status'), settings);
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get('content-type'), /text\/html/);
+        const html = await response.text();
+        assert.ok(html.includes('<h1>服务状态</h1>'));
+        assert.ok(html.includes('<dt>基础配置</dt><dd>' + (configured ? '已就绪' : '待修复') + '</dd>'));
+        assert.ok(html.includes('<dt>服务版本</dt><dd>v1.0</dd>'));
+        assert.ok(!html.includes('href="/health"'));
+        assert.ok(!html.includes('fixture-admin-password'));
+        const health = await queue.fetch(new Request(origin + '/health'), settings);
+        assert.equal(health.status, configured ? 200 : 503);
+        const data = await health.json();
+        assert.equal(data.ok, configured);
+        assert.equal(data.mode, mode);
+        for (const path of ['/', '/help']) {
+            const page = await (await queue.fetch(new Request(origin + path), settings)).text();
+            assert.ok(page.includes('<a href="/status">服务状态</a>'));
+            assert.ok(!page.includes('href="/health"'));
+        }
+    }
+});
+
+
+test('Invalid persisted queue is preserved and blocks new work', async function invalidQueuePreserved() {
+    const { build } = await import('esbuild');
+    const bundle = await build({ entryPoints: ['../src/index.ts'], loader: { '.png': 'binary' }, bundle: true, format: 'esm', write: false });
+    const { QueueDO } = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+    const stored = { version: 999, queue: [{ task_id: 'existing-task' }], lock_token: 'existing-lock', lock_expires: 123456789 };
+    const original = structuredClone(stored);
+    let startup, mutations = 0;
+    const storage = {
+        async get(key) { assert.equal(key, 'queue-v2'); return structuredClone(stored); },
+        async delete() { mutations++; },
+        async put() { mutations++; },
+    };
+    const queue = new QueueDO({ storage, blockConcurrencyWhile(callback) {
+        startup = Promise.resolve().then(callback);
+        startup.catch(() => {});
+        return startup;
+    } });
+    await assert.rejects(startup, /Invalid persisted queue/);
+    const response = await queue.fetch(new Request('https://queue.internal/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ protocol: 2, action: 'join', key_hash: 'a'.repeat(64), task_id: 'fixture-task' }),
+    }));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error, 'QUEUE_UNAVAILABLE');
+    assert.equal(mutations, 0);
+    assert.deepEqual(stored, original);
 });

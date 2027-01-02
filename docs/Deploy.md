@@ -1,8 +1,26 @@
 # 部署与更新指南
 
-[返回首页](../README.md) · [连接 GitHub 副本](#方式一连接-github-副本) · [命令行部署](#方式二命令行部署) · [验证部署](#验证部署结果) · [更新服务](#更新已有服务)
+[返回首页](../README.md) · [授权部署](#cloudflare-授权部署) · [GitHub 备用方式](#方式一连接-github-副本) · [命令行部署](#方式二命令行部署) · [验证部署](#验证部署结果) · [更新服务](#更新已有服务)
 
-每个车队只需一位管理员部署。已有车队请[更新原服务](#更新已有服务)。
+每个车队由一位管理员部署一个 `nai-queue` Worker。`nai-queue-deploy` 部署助手由项目维护者统一运行，普通管理员无需部署助手，成员无需部署任何服务。已有车队请[更新原服务](#更新已有服务)。
+
+## Cloudflare 授权部署
+
+推荐使用[部署助手](https://nai-queue-deploy.sanjkkx.workers.dev/)。电脑和移动端均可用浏览器操作，无需 GitHub 账号、Fork 仓库、安装 Node.js 或购买域名。
+
+遇到授权失败时，可使用下方 GitHub 或命令行备用方式。
+
+[版本与更新说明](https://nai-queue-deploy.sanjkkx.workers.dev/#updates)展示公开发布版本。[授权维护页](https://nai-queue-deploy.sanjkkx.workers.dev/trial)执行检查、部署、更新和密码重设。更新会上传助手当前提供的代码，同版本也可执行更新。
+
+1. 打开[授权部署](https://nai-queue-deploy.sanjkkx.workers.dev/trial#install)，选择「首次部署」。若账户尚无 workers.dev 地址，助手会在确认部署时注册页面中填写的免费地址前缀。已有地址保持不变。
+2. 选择目标 Cloudflare 账户，允许 Workers Edit 和 Admin。权限覆盖所选账户的全部 Worker。若有多个可用账户，按页面提示选择后重新授权。
+3. 返回后设置至少 15 个字符的独立管理员密码，并确认新账户的免费地址前缀。该前缀仅在账户尚无 workers.dev 地址时使用，注册后供账户内全部 Worker 共用。部署助手通过 HTTPS 接收密码，作为目标 Worker 的 `ADMIN_TOKEN` 机密提交，不写入助手存储。授权令牌用后立即请求撤销。若页面提示撤销失败，请到 Cloudflare 检查并撤销应用授权。
+4. 点击「确认部署」，页面会自动检查当前浏览器能否通过 HTTPS 访问本次部署，通过后打开管理页登录。首次启用地址可能需要等待生效，具体时间以检测结果为准。暂未确认时可点击「重新检查连接」，无需重新授权或部署。离开页面后，可选择「仅检查状态」核对结果。
+
+**更新** — 在管理页选择「检查更新」，发现新版后点击「通过 Cloudflare 更新」，或使用[授权更新](https://nai-queue-deploy.sanjkkx.workers.dev/trial#update)。选择原账户，仅授权 Workers Edit。只更新由该流程创建的 `nai-queue`，保留原管理员密码和队列。其他方式部署的服务请使用原更新方式。
+
+<details>
+<summary>备用部署方式与更新方法</summary>
 
 ## 方式一：连接 GitHub 副本
 
@@ -19,17 +37,6 @@
 > 电脑端也可下载解压源码后，双击 `web/deploy.html` 用浏览器离线生成随机密钥。
 
 ![部署助手示例](setup.png)
-
-## 免 GitHub 部署（试用）
-
-打开[部署助手](https://nai-queue-deploy.sanjkkx.workers.dev/)，展开「免 GitHub 部署」。此方式适合首次安装。已有车队请[更新原服务](#更新已有服务)。
-
-1. 阅读并同意 Cloudflare 条款，点击「生成认领链接」。浏览器在本机计算验证，请保持页面打开。
-2. 只在自己的设备打开认领链接。请在倒计时结束前完成登录和认领，最长 60 分钟。请勿转发链接或包含链接的截图。未认领的临时账号和资源将由 Cloudflare 删除。
-3. 在认领的账号中打开 **Workers & Pages → nai-queue → 设置 → 变量和机密**。添加名为 `ADMIN_TOKEN` 的机密，设置至少 15 个字符的独立密码，保存并部署。配置完成前，排队服务保持关闭。
-4. 使用 Cloudflare 显示的正式地址[验证部署](#验证部署结果)。本方式不关联 GitHub，后续按命令行步骤更新同一 Worker。
-
-若出现 403 / 1017，表示 Cloudflare 拒绝创建临时账号。请改用[连接 GitHub 副本](#方式一连接-github-副本)。
 
 ## 方式二：命令行部署
 
@@ -48,6 +55,8 @@ npx wrangler secret put ADMIN_TOKEN
 ```
 
 终端提示输入时粘贴密钥，完成后打开命令返回的生产地址即可。
+
+</details>
 
 ## 验证部署结果
 
@@ -76,6 +85,13 @@ npx wrangler secret put ADMIN_TOKEN
 
 更新前确认 Cloudflare 账号和 Worker 名称与原服务一致。**切勿删除 Durable Objects 存储或修改绑定名称**。
 
+### Cloudflare 授权更新
+
+通过授权助手部署的服务，可直接打开[授权更新](https://nai-queue-deploy.sanjkkx.workers.dev/trial#update)，选择原账户并授权 Workers Edit。确认更新后等待上线检查完成。无需 Fork 或额外配置更新令牌。
+
+<details>
+<summary>GitHub 和命令行部署的更新方法</summary>
+
 ### 手动同步（无需额外令牌）
 
 进入自己的 GitHub 副本，点击 **Sync fork → Update branch**。Cloudflare 需已连接副本的 `main` 且启用生产分支自动部署。有冲突时先审查差异，保留自定义改动。若更新包含工作流变更，请先审查工作流。
@@ -102,9 +118,13 @@ npx wrangler secret put ADMIN_TOKEN
   npx wrangler deploy
   ```
 
+</details>
+
 ## 更换管理员密钥
 
-忘记密钥或怀疑泄露时，直接在原 Worker 上**覆盖更新** `ADMIN_TOKEN`（切勿先删除密钥，以免短暂退回兼容模式）：
+通过授权助手部署的服务，在管理登录页点击「忘记管理员密码？」，使用原 Cloudflare 账户授权后设置新密码。恢复操作会更新原服务代码并重设密码，保留成员、邀请和队列。
+
+其他方式部署的服务，或授权恢复不可用时，在原 Worker 上**覆盖更新** `ADMIN_TOKEN`（切勿先删除密钥，以免短暂退回兼容模式）：
 
 - **Cloudflare 网页端**：进入 **Settings → Variables and Secrets**，修改 `ADMIN_TOKEN` 并保存部署。
 - **命令行**：核对目标账号后执行 `npx wrangler secret put ADMIN_TOKEN`。
@@ -116,4 +136,4 @@ npx wrangler secret put ADMIN_TOKEN
 - **本地预览**：将 `.dev.vars.example` 复制为 `.dev.vars`，填入测试用 `ADMIN_TOKEN` 后运行 `npm run dev`（切勿提交 `.dev.vars`）。
 - **发布前配置**：公开仓库前运行 `npm run prepare-release -- https://github.com/OWNER/REPO`，自动写入一键部署按钮、部署助手地址与上游自动同步配置。
 
-- **维护部署助手**：仅站点维护者需要操作。在仓库根目录执行 `npm ci --prefix installer` 和 `npm --prefix installer run check`。核对 `installer/release.json` 与正式版本、日期和变更内容后，执行 `npm --prefix installer run deploy`。该命令只部署 `nai-queue-deploy`，不会更新现有车队。若修改存储迁移，发布前同步检查 `installer/worker.mjs` 的绑定和迁移。
+- **维护部署助手**：仅站点维护者需要操作。在仓库根目录执行 `npm ci --prefix installer` 和 `npm --prefix installer run check`。核对 `installer/release.json` 与正式版本、日期和变更内容后，执行 `npm --prefix installer run deploy`。该命令使用 `installer` 内固定的 Wrangler 4，只部署 `nai-queue-deploy`，完成后自动验证接口配置。请勿从项目根目录直接使用旧版 Wrangler 发布助手，否则 `ratelimits` 绑定可能丢失。若修改存储迁移，发布前同步检查 `installer/worker.mjs` 的绑定和迁移。
